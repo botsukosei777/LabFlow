@@ -98,6 +98,7 @@ function initDb() {
   try { dbInstance.exec("ALTER TABLE scheduled_experiments ADD COLUMN sample_count INTEGER NOT NULL DEFAULT 1"); } catch(e) {}
   try { dbInstance.exec("ALTER TABLE events ADD COLUMN end_date TEXT"); } catch(e) {}
   try { dbInstance.exec("ALTER TABLE events ADD COLUMN is_all_day INTEGER NOT NULL DEFAULT 0"); } catch(e) {}
+  try { dbInstance.exec("ALTER TABLE polls ADD COLUMN public_id TEXT"); } catch(e) {}
   
   try { 
     dbInstance.exec(`
@@ -313,6 +314,109 @@ function initDb() {
     CREATE INDEX IF NOT EXISTS idx_custom_db_user ON custom_databases(user_id);
     CREATE INDEX IF NOT EXISTS idx_custom_db_items_db ON custom_database_items(database_id);
     CREATE INDEX IF NOT EXISTS idx_custom_db_items_user ON custom_database_items(user_id);
+  `);
+
+  // Excel-like spreadsheet migrations for custom databases
+  try { dbInstance.exec("ALTER TABLE custom_databases ADD COLUMN filter_presets_json TEXT DEFAULT '[]'"); } catch (e) {}
+  try { dbInstance.exec("ALTER TABLE custom_database_items ADD COLUMN row_order INTEGER NOT NULL DEFAULT 0"); } catch (e) {}
+
+  // Manuscripts (Word-like paper editor with version control & comments)
+  dbInstance.exec(`
+    CREATE TABLE IF NOT EXISTS manuscripts (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        title TEXT NOT NULL,
+        subtitle TEXT DEFAULT '',
+        authors TEXT DEFAULT '',
+        target_journal TEXT DEFAULT 'nature',
+        template_type TEXT DEFAULT 'imrad',
+        content_html TEXT DEFAULT '',
+        content_text TEXT DEFAULT '',
+        word_limit_config TEXT DEFAULT '{}',
+        linked_literature_ids TEXT DEFAULT '[]',
+        tags TEXT DEFAULT '[]',
+        current_version_label TEXT DEFAULT 'v0.1',
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS manuscript_versions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        manuscript_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        version_number INTEGER NOT NULL DEFAULT 1,
+        version_label TEXT NOT NULL,
+        commit_message TEXT DEFAULT '',
+        is_auto INTEGER NOT NULL DEFAULT 0,
+        title TEXT NOT NULL,
+        content_html TEXT NOT NULL DEFAULT '',
+        content_text TEXT DEFAULT '',
+        target_journal TEXT DEFAULT 'nature',
+        word_count INTEGER DEFAULT 0,
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (manuscript_id) REFERENCES manuscripts(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS manuscript_comments (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        manuscript_id INTEGER NOT NULL,
+        user_id INTEGER NOT NULL,
+        author_name TEXT DEFAULT '',
+        quote_text TEXT DEFAULT '',
+        section_heading TEXT DEFAULT '',
+        comment_text TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'open',
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (manuscript_id) REFERENCES manuscripts(id) ON DELETE CASCADE,
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_manuscripts_user ON manuscripts(user_id);
+    CREATE INDEX IF NOT EXISTS idx_manuscript_versions_ms ON manuscript_versions(manuscript_id);
+    CREATE INDEX IF NOT EXISTS idx_manuscript_comments_ms ON manuscript_comments(manuscript_id);
+  `);
+
+  // Storage destination migrations for manuscripts (local vs Google Drive)
+  try { dbInstance.exec("ALTER TABLE manuscripts ADD COLUMN storage_type TEXT DEFAULT 'local'"); } catch (e) {}
+  try { dbInstance.exec("ALTER TABLE manuscripts ADD COLUMN storage_path TEXT DEFAULT ''"); } catch (e) {}
+  try { dbInstance.exec("ALTER TABLE manuscripts ADD COLUMN google_drive_file_id TEXT DEFAULT ''"); } catch (e) {}
+  try { dbInstance.exec("ALTER TABLE manuscripts ADD COLUMN last_synced_at TEXT DEFAULT ''"); } catch (e) {}
+
+  // Bio Sequences table (DNA linear/plasmid & Protein viewer)
+  dbInstance.exec(`
+    CREATE TABLE IF NOT EXISTS bio_sequences (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        seq_type TEXT NOT NULL DEFAULT 'dna',
+        topology TEXT NOT NULL DEFAULT 'linear',
+        sequence TEXT NOT NULL DEFAULT '',
+        folder TEXT DEFAULT '',
+        tags_json TEXT DEFAULT '[]',
+        annotations_json TEXT DEFAULT '[]',
+        primers_json TEXT DEFAULT '[]',
+        metadata_json TEXT DEFAULT '{}',
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE TABLE IF NOT EXISTS bio_sequence_folders (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        color TEXT DEFAULT '#14B8A6',
+        description TEXT DEFAULT '',
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+        UNIQUE(user_id, name),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_bio_sequences_user ON bio_sequences(user_id);
+    CREATE INDEX IF NOT EXISTS idx_bio_sequence_folders_user ON bio_sequence_folders(user_id);
   `);
 
   // Ensure default admin user exists

@@ -4,7 +4,7 @@ import {
   FileText, Plus, Search, Trash2, Edit3, Download,
   X, Tag, FlaskConical, BookOpen,
   Calendar, Eye, ExternalLink, Link2, Check, Filter,
-  Columns, Maximize2, Minimize2, Share2, Sparkles, Quote
+  Columns, Maximize2, Minimize2, Share2, Sparkles, Quote, Table, Database
 } from 'lucide-react';
 import MDEditor from '@uiw/react-md-editor';
 import { api } from '../../api/client';
@@ -26,13 +26,17 @@ import {
   handleMarkdownDropWithCrop,
   uploadImageFile,
   insertTextAtCursor,
-  ImageCropModal
+  ImageCropModal,
+  TableInsertModal
 } from '../../utils/markdownConfig';
 import { ShareModal } from '../ShareModal';
 import { ImportModal } from '../ImportModal';
+import { DbTableInsertModal } from '../shared/DbTableInsertModal';
+import { GeminiAssistModal } from '../shared/GeminiAssistModal';
 
 export const DocumentManager: React.FC = () => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.startsWith('en');
   const { addToast } = useContext(ToastContext);
 
   const [cropModalOpen, setCropModalOpen] = useState(false);
@@ -63,7 +67,7 @@ export const DocumentManager: React.FC = () => {
       }
     } catch (err: any) {
       console.error('Image upload failed:', err);
-      addToast('error', err.message || '画像のアップロードに失敗しました');
+      addToast('error', err.message || (isEn ? 'Failed to upload image' : '画像のアップロードに失敗しました'));
     }
   };
 
@@ -78,6 +82,27 @@ export const DocumentManager: React.FC = () => {
     localStorage.setItem('labflow_citation_style', styleId);
   };
 
+  const [tableModalOpen, setTableModalOpen] = useState(false);
+  const [dbTableModalOpen, setDbTableModalOpen] = useState(false);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [tableTargetApi, setTableTargetApi] = useState<{
+    replaceSelection?: (text: string) => void;
+    textarea?: HTMLTextAreaElement;
+  } | null>(null);
+
+  const handleInsertTable = (markdown: string) => {
+    if (tableTargetApi?.replaceSelection) {
+      tableTargetApi.replaceSelection(markdown);
+    } else if (tableTargetApi?.textarea) {
+      insertTextAtCursor(tableTargetApi.textarea, markdown);
+    } else {
+      setFormData(prev => ({
+        ...prev,
+        content: prev.content ? `${prev.content}${markdown}` : markdown,
+      }));
+    }
+  };
+
   const customCommands = useMemo(() => {
     return getCustomMdCommands(
       t('notebook.mathInline', '数式 (インライン): $...$'),
@@ -90,6 +115,15 @@ export const DocumentManager: React.FC = () => {
       (api) => {
         setCropTargetApi({ replaceSelection: (text) => api.replaceSelection(text) });
         setCitationModalOpen(true);
+      },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      t('notebook.insertTableCommand', '表を挿入 (行・列数を指定)'),
+      (api) => {
+        setTableTargetApi({ replaceSelection: (text: string) => api.replaceSelection(text) });
+        setTableModalOpen(true);
       }
     );
   }, [t, handleOpenCrop]);
@@ -462,7 +496,12 @@ export const DocumentManager: React.FC = () => {
     }
 
     setFormData(prev => ({ ...prev, content: newContent }));
-    addToast('success', t('citation.syncBibSuccess', '参考文献リスト（分注）を本文末尾に挿入・同期しました'));
+    addToast(
+      'success',
+      isEn
+        ? 'Inserted & synced references list at end of document'
+        : '参考文献リスト（分注）を本文末尾に挿入・同期しました'
+    );
   };
 
   // Export Markdown file
@@ -1107,6 +1146,39 @@ export const DocumentManager: React.FC = () => {
                         >
                           <span>{t('citation.syncBibBtn', '末尾引用を挿入')}</span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTableTargetApi(null);
+                            setTableModalOpen(true);
+                          }}
+                          className="px-2 py-0.5 rounded bg-blue-500/20 text-blue-300 border border-blue-500/30 hover:bg-blue-500/30 text-[11px] flex items-center gap-1 transition-colors"
+                          title={t('notebook.insertTableTooltip', '行数・列数を指定してMarkdownテーブルを挿入')}
+                        >
+                          <Table className="w-3 h-3" />
+                          <span>{t('notebook.tableBtn', '表を挿入')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTableTargetApi(null);
+                            setDbTableModalOpen(true);
+                          }}
+                          className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/30 text-[11px] flex items-center gap-1 transition-colors"
+                          title={isEn ? 'Filter & insert a table from Inventory Custom Databases' : '在庫管理のカスタムデータベースから条件抽出して表を挿入'}
+                        >
+                          <Database className="w-3 h-3" />
+                          <span>{isEn ? 'DB Table' : 'DBから表'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setAiModalOpen(true)}
+                          className="px-2 py-0.5 rounded bg-teal-500/20 text-teal-300 border border-teal-500/30 hover:bg-teal-500/30 text-[11px] flex items-center gap-1 transition-colors"
+                          title={isEn ? 'Format, summarize, or turn document into a checklist with Gemini AI' : 'Gemini AI でドキュメントを整形・要約・チェックリスト化'}
+                        >
+                          <Sparkles className="w-3 h-3" />
+                          <span>Gemini AI</span>
+                        </button>
                       </div>
                     </div>
                     {activePdfUrl && (
@@ -1518,6 +1590,49 @@ export const DocumentManager: React.FC = () => {
         selectedStyle={citationStyle}
         onStyleChange={handleCitationStyleChange}
         literatures={literatures}
+      />
+
+      {/* ─── Table Insert Modal (Specify Rows & Columns) ─── */}
+      <TableInsertModal
+        isOpen={tableModalOpen}
+        onClose={() => {
+          setTableModalOpen(false);
+          setTableTargetApi(null);
+        }}
+        onInsertTable={handleInsertTable}
+      />
+
+      {/* ─── Custom DB Cascading Filter Table Insert Modal ─── */}
+      <DbTableInsertModal
+        isOpen={dbTableModalOpen}
+        onClose={() => setDbTableModalOpen(false)}
+        onInsert={(res) => {
+          handleInsertTable(res.markdown);
+          addToast(
+            'success',
+            isEn
+              ? `Inserted ${res.rowCount}×${res.colCount} table from "${res.dbName}"`
+              : `「${res.dbName}」から ${res.rowCount}行 × ${res.colCount}列の表を挿入しました`
+          );
+        }}
+      />
+
+      {/* ─── Gemini AI Assistant Modal ─── */}
+      <GeminiAssistModal
+        isOpen={aiModalOpen}
+        onClose={() => setAiModalOpen(false)}
+        mode="notebook"
+        title={formData.title}
+        content={formData.content}
+        onAppend={(text) => {
+          setFormData(prev => ({ ...prev, content: prev.content ? `${prev.content}\n\n${text}` : text }));
+          addToast('success', isEn ? 'Appended Gemini output to end of document' : 'Gemini の出力をドキュメント末尾に追記しました');
+        }}
+        onReplace={(text) => {
+          setFormData(prev => ({ ...prev, content: text }));
+          addToast('success', isEn ? 'Updated document content with Gemini output' : 'ドキュメント本文を Gemini の出力で更新しました');
+        }}
+        onNotify={(type, msg) => addToast(type, msg)}
       />
     </div>
   );

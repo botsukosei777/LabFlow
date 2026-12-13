@@ -35,7 +35,8 @@ const imageUpload = multer({
   storage: imageStorage,
   limits: { fileSize: 50 * 1024 * 1024 }, // 50MB
   fileFilter: (_req, file, cb) => {
-    if (file.mimetype.startsWith('image/')) {
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (file.mimetype.startsWith('image/') || ext === '.tif' || ext === '.tiff') {
       cb(null, true);
     } else {
       cb(new Error('Only image files are allowed'));

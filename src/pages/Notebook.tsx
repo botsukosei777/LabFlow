@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, useContext } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { Book, Plus, Trash2, Calendar as CalendarIcon, FileText, Check, X, Search, Tag, FlaskConical, FileTerminal, Printer, ChevronDown, ChevronRight, Clock, History, BookOpen, Sparkles, Quote, Target, CheckSquare, ListTree, Grid2X2, Columns2, WrapText, PenLine, Eye } from 'lucide-react';
+import { Book, Plus, Trash2, Calendar as CalendarIcon, FileText, Check, X, Search, Tag, FlaskConical, FileTerminal, Printer, ChevronDown, ChevronRight, Clock, History, BookOpen, Sparkles, Quote, Target, CheckSquare, ListTree, Grid2X2, Columns2, WrapText, PenLine, Eye, Table, Database } from 'lucide-react';
 import { ToastContext } from '../App';
 import { api } from '../api/client';
 import MDEditor from '@uiw/react-md-editor';
@@ -9,6 +9,9 @@ import { DayPicker } from 'react-day-picker';
 import 'react-day-picker/dist/style.css';
 import { format, subDays, isSameDay } from 'date-fns';
 import { DocumentManager } from '../components/notebook/DocumentManager';
+import { ManuscriptStudio } from '../components/manuscript/ManuscriptStudio';
+import { DbTableInsertModal } from '../components/shared/DbTableInsertModal';
+import { GeminiAssistModal } from '../components/shared/GeminiAssistModal';
 import { PrintNotesModal } from '../components/notebook/PrintNotesModal';
 import { CitationPickerModal } from '../components/notebook/CitationPickerModal';
 import { MilestonePickerModal, type MilestoneLinkSelection } from '../components/notebook/MilestonePickerModal';
@@ -29,7 +32,8 @@ import {
   uploadImageFile,
   insertTextAtCursor,
   ImageCropModal,
-  ImageGridModal
+  ImageGridModal,
+  TableInsertModal
 } from '../utils/markdownConfig';
 
 interface Note {
@@ -151,10 +155,13 @@ const TagInput = ({ value, onChange, allTags }: { value: string[], onChange: (ta
 };
 
 export default function Notebook() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.startsWith('en');
   const location = useLocation();
   const navigate = useNavigate();
   const { addToast } = useContext(ToastContext);
+  const activeWorkspaceTab: 'notebook' | 'manuscript' =
+    location.pathname.startsWith('/notebook/papereditor') ? 'manuscript' : 'notebook';
 
   const [cropModalOpen, setCropModalOpen] = useState(false);
   const [cropFile, setCropFile] = useState<File | null>(null);
@@ -184,7 +191,7 @@ export default function Notebook() {
       }
     } catch (err: any) {
       console.error('Image upload failed:', err);
-      alert(err.message || '画像のアップロードに失敗しました');
+      alert(err.message || (isEn ? 'Failed to upload image' : '画像のアップロードに失敗しました'));
     }
   };
 
@@ -207,6 +214,14 @@ export default function Notebook() {
 
   const [gridModalOpen, setGridModalOpen] = useState(false);
   const [gridTargetApi, setGridTargetApi] = useState<{
+    replaceSelection?: (text: string) => void;
+    textarea?: HTMLTextAreaElement;
+  } | null>(null);
+
+  const [tableModalOpen, setTableModalOpen] = useState(false);
+  const [dbTableModalOpen, setDbTableModalOpen] = useState(false);
+  const [aiModalOpen, setAiModalOpen] = useState(false);
+  const [tableTargetApi, setTableTargetApi] = useState<{
     replaceSelection?: (text: string) => void;
     textarea?: HTMLTextAreaElement;
   } | null>(null);
@@ -237,6 +252,18 @@ export default function Notebook() {
       gridTargetApi.replaceSelection(markdown);
     } else if (gridTargetApi?.textarea) {
       insertTextAtCursor(gridTargetApi.textarea, markdown);
+    } else if (isEditing) {
+      setEditContent(prev => prev ? `${prev}${markdown}` : markdown);
+    } else if (isCreatingInline) {
+      setInlineContent(prev => prev ? `${prev}${markdown}` : markdown);
+    }
+  };
+
+  const handleInsertTable = (markdown: string) => {
+    if (tableTargetApi?.replaceSelection) {
+      tableTargetApi.replaceSelection(markdown);
+    } else if (tableTargetApi?.textarea) {
+      insertTextAtCursor(tableTargetApi.textarea, markdown);
     } else if (isEditing) {
       setEditContent(prev => prev ? `${prev}${markdown}` : markdown);
     } else if (isCreatingInline) {
@@ -277,6 +304,11 @@ export default function Notebook() {
       (api) => {
         setGridTargetApi({ replaceSelection: (text: string) => api.replaceSelection(text) });
         setGridModalOpen(true);
+      },
+      t('notebook.insertTableCommand', '表を挿入 (行・列数を指定)'),
+      (api) => {
+        setTableTargetApi({ replaceSelection: (text: string) => api.replaceSelection(text) });
+        setTableModalOpen(true);
       }
     );
   }, [t, handleOpenCrop]);
@@ -514,8 +546,8 @@ export default function Notebook() {
   };
 
   const applyTemplate = (template: typeof TEMPLATES[0]) => {
-    setEditTitle(template.title);
-    setEditContent(template.content);
+    setEditTitle(t(`notebook.templates.${template.key}Title`, template.title));
+    setEditContent(t(`notebook.templates.${template.key}Content`, template.content));
   };
 
   const handleEditNoteWithNote = (note: Note) => {
@@ -820,7 +852,56 @@ export default function Notebook() {
   };
 
   return (
-    <div className="flex flex-col gap-6 pb-12 min-h-full">
+    <div className="flex flex-col gap-5 pb-12 min-h-full">
+      {/* ─── Top Workspace Mode Switcher: Experiment Notebook vs Manuscript Studio ─── */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 rounded-xl p-1.5 px-2.5 border"
+        style={{ background: 'var(--bg-rail)', borderColor: 'var(--border-default)' }}
+      >
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => navigate('/notebook/documents')}
+            className={`px-3.5 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors ${
+              activeWorkspaceTab === 'notebook'
+                ? 'bg-teal-700 text-white'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5'
+            }`}
+          >
+            <Book className="w-4 h-4" />
+            <span>{isEn ? 'Lab Notebook & Research Documents' : '実験ノート & 研究ドキュメント'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => navigate('/notebook/papereditor')}
+            className={`px-3.5 py-1.5 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors ${
+              activeWorkspaceTab === 'manuscript'
+                ? 'bg-teal-700 text-white'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-black/5 dark:hover:bg-white/5'
+            }`}
+          >
+            <PenLine className="w-4 h-4" />
+            <span>{isEn ? 'Paper Editor (Word-style & Versioning)' : '論文エディタ (Word形式・バージョン管理)'}</span>
+            <span className="text-[10px] px-1.5 py-0.5 rounded bg-black/15 font-mono">
+              .docx / PDF
+            </span>
+          </button>
+        </div>
+        <div className="text-xs hidden lg:flex items-center gap-2 pr-1" style={{ color: 'var(--text-tertiary)' }}>
+          {activeWorkspaceTab === 'manuscript'
+            ? (isEn
+                ? 'Word-style editing · .docx import/export · Version diff · Auto-numbered citations · Lightweight PDF'
+                : 'Word風編集・.docx入出力・バージョン差分比較・文献引用自動採番・超軽量PDF出力')
+            : (isEn
+                ? 'Manage daily experiment logs and research documents'
+                : '日々の実験記録と研究ドキュメントを管理')}
+        </div>
+      </div>
+
+      {activeWorkspaceTab === 'manuscript' ? (
+        <ManuscriptStudio literatures={literatures} notebooks={notes} />
+      ) : (
+        <>
       {/* ─── Upper Section: Experiment Notebook ─── */}
       <div className="flex h-[620px] 2xl:h-[680px] gap-6 flex-shrink-0">
         {/* Sidebar List */}
@@ -1218,6 +1299,39 @@ export default function Notebook() {
                     <Grid2X2 className="w-3 h-3 text-blue-400" />
                     <span>{t('notebook.imageGridBtn', '画像グリッド')}</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTableTargetApi(null);
+                      setTableModalOpen(true);
+                    }}
+                    className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/30 text-[11px] flex items-center gap-1 transition-colors"
+                    title={t('notebook.insertTableTooltip', '行数・列数を指定して表を挿入')}
+                  >
+                    <Table className="w-3 h-3 text-emerald-400" />
+                    <span>{t('notebook.tableBtn', '表を挿入')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setTableTargetApi(null);
+                      setDbTableModalOpen(true);
+                    }}
+                    className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 hover:bg-cyan-500/30 text-[11px] flex items-center gap-1 transition-colors"
+                    title={isEn ? 'Filter & insert a table from Inventory Custom Databases' : '在庫管理のカスタムデータベースから条件抽出して表を挿入'}
+                  >
+                    <Database className="w-3 h-3 text-cyan-400" />
+                    <span>{isEn ? 'DB Table' : 'DBから表'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAiModalOpen(true)}
+                    className="px-2 py-0.5 rounded bg-teal-500/20 text-teal-300 border border-teal-500/30 hover:bg-teal-500/30 text-[11px] flex items-center gap-1 transition-colors"
+                    title={isEn ? 'Format, summarize, or turn lab logs into a checklist with Gemini AI' : 'Gemini AI で実験ログを整形・要約・チェックリスト化'}
+                  >
+                    <Sparkles className="w-3 h-3 text-teal-400" />
+                    <span>Gemini AI</span>
+                  </button>
 
                   <div className="h-3 w-px bg-white/20 mx-1" />
 
@@ -1398,6 +1512,8 @@ export default function Notebook() {
 
     {/* ─── Bottom Section: Research Documents & Reports ─── */}
     <DocumentManager />
+        </>
+      )}
 
     {/* ─── Print Notes Modal ─── */}
     <PrintNotesModal 
@@ -1453,6 +1569,49 @@ export default function Notebook() {
         setGridTargetApi(null);
       }}
       onInsertGrid={handleInsertImageGrid}
+    />
+
+    {/* ─── Table Insert Modal (Specify Rows & Columns) ─── */}
+    <TableInsertModal
+      isOpen={tableModalOpen}
+      onClose={() => {
+        setTableModalOpen(false);
+        setTableTargetApi(null);
+      }}
+      onInsertTable={handleInsertTable}
+    />
+
+    {/* ─── Custom DB Cascading Filter Table Insert Modal ─── */}
+    <DbTableInsertModal
+      isOpen={dbTableModalOpen}
+      onClose={() => setDbTableModalOpen(false)}
+      onInsert={(res) => {
+        handleInsertTable(res.markdown);
+        addToast(
+          'success',
+          isEn
+            ? `Inserted ${res.rowCount}×${res.colCount} table from "${res.dbName}"`
+            : `「${res.dbName}」から ${res.rowCount}行 × ${res.colCount}列の表を挿入しました`
+        );
+      }}
+    />
+
+    {/* ─── Gemini AI Assistant Modal ─── */}
+    <GeminiAssistModal
+      isOpen={aiModalOpen}
+      onClose={() => setAiModalOpen(false)}
+      mode="notebook"
+      title={editTitle}
+      content={editContent}
+      onAppend={(text) => {
+        setEditContent(prev => (prev ? `${prev}\n\n${text}` : text));
+        addToast('success', isEn ? 'Appended Gemini output to end of note' : 'Gemini の出力をノート末尾に追記しました');
+      }}
+      onReplace={(text) => {
+        setEditContent(text);
+        addToast('success', isEn ? 'Updated note content with Gemini output' : 'ノート本文を Gemini の出力で更新しました');
+      }}
+      onNotify={(type, msg) => addToast(type, msg)}
     />
 
     {/* ─── Click-to-Zoom Lightbox for Markdown Images ─── */}

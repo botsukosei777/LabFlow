@@ -16,6 +16,7 @@ router.get('/', (req, res) => {
   const rows = db.prepare('SELECT * FROM settings WHERE user_id = ?').all(req.userId) as any[];
   const settings: Record<string, string> = {};
   for (const row of rows) {
+    if (row.key === 'gemini_api_key') continue; // Never expose raw API key via generic settings GET
     settings[row.key] = row.value;
   }
   res.json(settings);

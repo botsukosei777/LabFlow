@@ -1,20 +1,64 @@
-
-    <!DOCTYPE html>
-    <html>
-    <head>
-      <meta charset="utf-8">
-      <style>
-        body { font-family: sans-serif; padding: 2em; line-height: 1.6; }
-        h1, h2, h3 { color: #333; }
-        code { background: #f4f4f4; padding: 2px 4px; border-radius: 4px; }
-        pre { background: #f4f4f4; padding: 1em; border-radius: 4px; overflow-x: auto; }
-        table { border-collapse: collapse; width: 100%; }
-        th, td { border: 1px solid #ddd; padding: 8px; }
-        th { background-color: #f2f2f2; }
-      </style>
-    </head>
-    <body>
-      <h1>LabFlow ユーザーマニュアル</h1>
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <title>LabFlow ユーザーマニュアル (v3.0.0)</title>
+  <style>
+    @page { size: A4; margin: 16mm 14mm; }
+    body {
+      font-family: "Yu Gothic UI", "Meiryo", "Hiragino Sans", sans-serif;
+      color: #1e293b;
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 24px;
+      line-height: 1.7;
+      font-size: 13.5px;
+    }
+    h1 {
+      color: #0f172a;
+      border-bottom: 2.5px solid #0d9488;
+      padding-bottom: 8px;
+      margin-bottom: 18px;
+      font-size: 24px;
+    }
+    h2 {
+      color: #0f766e;
+      border-bottom: 1px solid #cbd5e1;
+      padding-bottom: 4px;
+      margin-top: 26px;
+      font-size: 18px;
+      page-break-after: avoid;
+    }
+    h3 {
+      color: #1e293b;
+      margin-top: 18px;
+      font-size: 15px;
+      page-break-after: avoid;
+    }
+    ul, ol { padding-left: 22px; }
+    li { margin-bottom: 4px; }
+    code {
+      background: #f1f5f9;
+      color: #0f172a;
+      padding: 1.5px 5px;
+      border-radius: 4px;
+      font-family: Consolas, monospace;
+      font-size: 0.9em;
+    }
+    pre {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      padding: 12px;
+      border-radius: 6px;
+      overflow-x: auto;
+    }
+    table { border-collapse: collapse; width: 100%; margin: 12px 0; }
+    th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: left; }
+    th { background: #f1f5f9; font-weight: 600; }
+  </style>
+</head>
+<body>
+<h1>LabFlow ユーザーマニュアル (v3.0.0)</h1>
 <h2>1. はじめに</h2>
 <p>LabFlowは、研究者の日々の実験スケジュール、プロトコル、試薬の在庫、そして中長期的なマイルストーンを一元管理するために設計された統合管理アプリケーションです。
 <strong>Notion等と比較した際のLabFlowの強み</strong>は、研究に特化した「数日単位の実験ブロックの自動スケジュール展開機能」「実験手順（プロトコル）と在庫やスケジュールの高度な紐付け」、そして「構築不要でダウンロードしてすぐに使い始められる手軽さ（かつ完全ローカルでデータが守られる点）」にあります。</p>
@@ -52,50 +96,122 @@
 <h3>マイルストーン (Milestones)</h3>
 <p>「〇〇学会での発表」「論文のFigure 1完成」といった中長期的な目標を管理します。</p>
 <ul>
-<li>目標内に複数の「アイテム（タスク）」を作成し、達成率を可視化します。</li>
-<li><strong>データ種別</strong>: 完了チェックのみの「定性的データ」だけでなく、「目標値」と「単位（例：個、サンプル、細胞数）」を設定できる「定量的データ」を管理できるようになりました。</li>
-</ul>
-<h3>在庫・試薬管理 (Inventory)</h3>
-<p>実験で使用する試薬や消耗品の在庫を管理します。</p>
+<li>目標内に複数の「アイテム（タスク）」および「サブタスク」を作成し、達成率を可視化します。</li>
+<li><strong>データ種別</strong>: 完了チェックのみの「定性的データ」だけでなく、「目標値」と「単位（例：個、サンプル、細胞数）」を設定できる「定量的データ」を管理できます。</li>
+<li><strong>優先度ツリー (NOW / NEXT / LATER / IDEAS)</strong>:
 <ul>
-<li>現在の在庫数と「最小在庫数（アラート基準）」を設定しておくことで、在庫が少なくなった際にダッシュボードで通知されます。</li>
-<li>実験種と試薬を紐付けることで、実験を行うごとに在庫をどの程度消費するかを管理しやすくなります。</li>
+<li>登録された全タスクおよびサブタスクを <strong>NOW</strong> (最優先)、<strong>NEXT</strong> (高優先度)、<strong>LATER</strong> (中・低優先度)、<strong>IDEAS</strong> (将来のタスクの種・アイデア) の4階層マトリクスで俯瞰・整理できます。</li>
+<li><strong>コンパクトなタイトル表示＆クリック詳細展開</strong>: 各タスクはタイトルのみのすっきりしたブロックで表示され、クリックすることで詳細情報・進捗・サブタスクが展開されます。</li>
+<li><strong>ドラッグ＆ドロップによる優先度入れ替え</strong>: ブロックをドラッグするだけで、同じ階層内の並び替えだけでなく、階層間（IDEAS ⇄ LATER ⇄ NEXT ⇄ NOW）の優先度変更も直感的に行えます。</li>
+<li><strong>独立タスクの登録</strong>: マイルストーンに紐付かない独立したタスク・サブタスクも優先度ツリー上からダイレクトに追加・管理できます。</li>
+<li>従来の「マイルストーン別」ビューと「優先度ツリー」ビューは上部のタブで瞬時に切り替え可能です。</li>
+</ul>
+</li>
+</ul>
+<h3>在庫・試薬管理 ＆ Excel風カスタムデータベース (Inventory &amp; Custom DB)</h3>
+<p>実験で使用する試薬や消耗品の在庫と、研究室内に散在しがちな各種Excel管理表を一元管理します。</p>
+<ul>
+<li><strong>試薬・消耗品在庫</strong>: 現在の在庫数と「最小在庫数（アラート基準）」を設定しておくことで、在庫が少なくなった際にダッシュボードで通知されます。実験種と試薬を紐付けることで消費量管理も容易です。</li>
+<li><strong>Excel風カスタムデータベース</strong>:
+<ul>
+<li>「データベースを作成」からスプレッドシート形式（デフォルト50行、必要に応じて＋50行ずつ追加可能）のデータベースを作成できます。プライマー・プラスミド・細胞株・抗体・サンプル等のテンプレートも同じシート形式で扱えます。</li>
+<li>日付や数値への勝手な自動変換は行わない設計で、列見出しを右クリックして値のカテゴリ（<strong>文字列・数値・カウント（ラジオボタン）・日付</strong>）を明示的に指定できます。</li>
+<li>CSV / Excel ファイルのインポート・エクスポートに対応しています。</li>
+</ul>
+</li>
+<li><strong>抽出テーブルのワンクリック挿入</strong>: 実験ノート・研究ドキュメント・論文エディタからカスタムDBを開き、段階的フィルタ（例：<code>Project</code> で絞り込み → さらに <code>Purpose</code> で絞り込み）と不要な列・行の除外を行ったうえで <strong>「挿入 (Insert)」</strong> ボタンを押すだけで、整形済みの表を直接挿入できます。</li>
 </ul>
 <h3>ルーティン (Routines)</h3>
 <p>「細胞の培地交換」「インキュベーターの温度確認」など、定期的に発生するタスクを管理します。</p>
 <ul>
 <li>毎日、あるいは特定の曜日のみなど、繰り返し条件や期間を設定できます。</li>
 </ul>
-<h3>実験ノート・ドキュメント (Notebook & Documents)</h3>
-<p>Markdown形式で日々の実験記録やアイデア、独立したドキュメントを作成・管理できるエディタです。</p>
+<h3>実験ノート・ドキュメント ＆ 論文エディタ (Notebook, Documents &amp; Paper Editor)</h3>
+<p>実験記録・研究ドキュメント（<code>/notebook/documents</code>）と、Microsoft Word 風の論文執筆スタジオ（<code>/notebook/papereditor</code>）を専用URLでシームレスに使い分けられます。</p>
 <ul>
-<li><strong>上付き文字・下付き文字</strong>: HTMLの <code>&lt;sup&gt;</code> / <code>&lt;sub&gt;</code> タグ（例: <code>10&lt;sup&gt;5&lt;/sup&gt;</code>, <code>H&lt;sub&gt;2&lt;/sub&gt;O</code>）やツールバーの専用ボタン（<code>x²</code> / <code>x₂</code>）で入力できます。入力中の文字とカーソルの位置ずれが発生しないようエディタのレイアウト同期が最適化されています。</li>
+<li><strong>上付き文字・下付き文字・コードブロック・行数×列数指定の表挿入</strong>: HTMLの <code>&lt;sup&gt;</code> / <code>&lt;sub&gt;</code> タグや専用ボタン、見やすいシンタックス付きコードブロック、任意の行数×列数を指定できる表挿入ツールを備えています。</li>
 <li><strong>LaTeX数式表示</strong>: インライン数式（<code>$...$</code>）およびブロック数式（<code>$$...$$</code>）に対応しており、化学式や統計式、物理式を美しくレンダリングできます。</li>
-<li><strong>PC内画像の直接埋め込み＆挿入前トリミング・向き調整</strong>:
-    <ul>
-        <li><strong>3通りの直感的な取り込み</strong>: ツールバーの画像ボタン、ファイルドラッグ＆ドロップ、クリップボード貼り付け（<code>Ctrl + V</code>）のいずれにも対応。</li>
-        <li><strong>挿入前の調整・トリミング・文字入れ・スタンプモーダル</strong>: 画像を取り込むと自動的に専用モーダルが開き、撮影向きに合わせた90°回転（左右）、反転、ドラッグによる自由なトリミング範囲指定（1:1、4:3、16:9比率対応）に加え、<strong>文字入れ＆実験用スタンプ（〇・✕・矢印・連番）</strong>が可能です。
-            <ul>
-                <li><strong>文字入れ</strong>: 「文字」ボタンからテキストを追加し、ドラッグ移動。文字色・フォントサイズ（XS/S/M/L/XL）・フォント種別の変更に対応。</li>
-                <li><strong>スタンプ機能</strong>:
-                    <ul>
-                        <li><strong>〇（丸）/ ✕（バツ）</strong>: バンドの強調や特定シグナルのマーキングに便利。</li>
-                        <li><strong>矢印（→）</strong>: 目的のバンドや細胞を指し示す矢印（右・左・上・下の向きを切り替え可能）。</li>
-                        <li><strong>連番スタンプセット（1, 2, 3, 4, 5...）</strong>: クリックするたびに自動インクリメントされる連番スタンプ。サンプルのレーン番号付けがワンクリックで完了します（「1にリセット」可能）。</li>
-                        <li>全スタンプでドラッグ移動、サイズ変更（XS/S/M/L/XL）、色変更に対応。</li>
-                    </ul>
-                </li>
-                <li>電気泳動ゲルや蛍光画像、明視野顕微鏡など多様な実験画像上で文字や記号がはっきり読めるよう、自動で高コントラストな境界アウトライン（縁取り）が施されます。</li>
-            </ul>
-        </li>
-        <li><strong>そのまま挿入</strong>: 加工不要な場合は「そのまま挿入」で素早く完了できます。</li>
-        <li>画像はローカル環境（<code>data/notebook_images/</code>）に自動保存され、印刷やPDF出力にもそのまま鮮明に出力されます。</li>
-    </ul>
+<li><strong>顕微鏡蛍光TIFF画像の自動PNG変換＆PC内画像エディタ</strong>:
+<ul>
+<li>16-bit蛍光顕微鏡 <code>.tif</code> / <code>.tiff</code> 画像を挿入すると自動的に鮮明な <code>.png</code> へ変換され、そのままトリミング・回転・反転・文字入れ・スタンプ加工を行えます。</li>
+<li><strong>3通りの直感的な取り込み</strong>:
+<ul>
+<li><strong>ツールバーの画像ボタン</strong>: 画像アイコンをクリックしてPC内の画像ファイル（PNG、JPEG、GIF、WebP、SVG等）を選択。</li>
+<li><strong>ドラッグ＆ドロップ</strong>: エクスプローラーやデスクトップから画像ファイルをエディタ上に直接ドラッグ＆ドロップ。</li>
+<li><strong>クリップボード貼り付け (<code>Ctrl + V</code>)</strong>: スクリーンショット（<code>Win + Shift + S</code>等）やコピーした画像をエディタ上でそのまま貼り付け。</li>
+</ul>
 </li>
-<li><strong>期間指定印刷（紙ノート貼付用レイアウト）</strong>: 指定した期間の実験ノートを、余白を抑えた省スペースなカード形式（切り取り線付き）で一括印刷・PDF保存できます。</li>
+<li><strong>挿入前の調整・トリミング・文字入れ・スタンプモーダル</strong>:
+<ul>
+<li>画像を取り込むと自動的に調整モーダルが表示されます。</li>
+<li><strong>文字入れ（テキスト追加）</strong>: 「文字」ボタンから画像上に注釈テキストを直接配置。フォント（ゴシック/明朝/等幅）、文字色、サイズ（XS/S/M/L/XL）の変更に対応。</li>
+<li><strong>実験用スタンプ機能（〇・✕・矢印・連番）</strong>:
+<ul>
+<li><strong>〇（丸）</strong>: バンドや特定の細胞・コロニーを囲んで強調。</li>
+<li><strong>✕（バツ）</strong>: 不要な領域やネガティブコントロールへのマーキング。</li>
+<li><strong>矢印（→）</strong>: 特定のピークや泳動バンドを指し示す矢印。向き（右・左・上・下）をワンクリックで切り替え可能。</li>
+<li><strong>連番スタンプセット（1, 2, 3, 4, 5...）</strong>: クリックするたびに自動でカウントアップする連番スタンプ。サンプルレーン番号（Lane 1, 2, 3...）やタイムポイントのナンバリングを極めて迅速に行えます。「1にリセット」でいつでも再ナンバリング可能。</li>
+<li>全てのスタンプはドラッグで自由に移動可能で、サイズ（XS/S/M/L/XL）や色（赤・黄・水色・緑・白・黒＋カラーピッカー）を自由に調整できます。</li>
+<li>暗い背景（電気泳動ゲル等）でも明るい背景でも埋もれないよう、自動で高コントラストな境界アウトライン（縁取り）が描画されます。</li>
+</ul>
+</li>
+<li><strong>回転・反転</strong>: 撮影向きに合わせて左90°/右90°の回転や左右・上下反転がワンクリックで可能。</li>
+<li><strong>トリミング（切り抜き）</strong>: ドラッグ操作で着目したい領域を直感的に切り抜き。比率プリセット（自由、1:1、4:3、16:9）も選択可能。</li>
+<li><strong>そのまま挿入</strong>: 加工不要な場合は「そのまま挿入」で素早く完了できます。</li>
+</ul>
+</li>
+<li>画像はローカル環境（<code>data/notebook_images/</code>）に自動保存され、印刷やPDF出力にもそのまま鮮明に出力されます。</li>
+</ul>
+</li>
+<li><strong>期間指定印刷（紙ノート貼付用レイアウト）</strong>: 指定した期間の実験ノートを、余白を抑えた省スペースなカード形式（切り取り線付き）で一括印刷・PDF保存できます。コードブロックや改ページ位置も崩れず美しく出力されます。</li>
+<li><strong>論文エディタ / Manuscript Studio (<code>/notebook/papereditor</code>)</strong>:
+<ul>
+<li><strong>Word風リッチテキスト編集 &amp; DOCX/軽量PDF入出力</strong>: <code>.docx</code> ファイルをアップロードして編集を継続でき、完成稿は <code>.docx</code> または軽量 PDF として書き出せます。</li>
+<li><strong>任意の行へのセクション開始点＆レベル設定</strong>: 見出し（H1〜H4）に依存せず、任意の行を選択してセクション名と階層レベル（L1〜L4）の開始点を指定でき、左アウトラインから素早くジャンプできます。</li>
+<li><strong>バージョン管理＆差分比較</strong>: 執筆中のスナップショットを保存し、過去バージョンとの差分（Diff）確認やワンクリック復元が可能です。</li>
+<li><strong>文献DBからの引用挿入＆参考文献自動生成</strong>: 文献管理に登録済みの論文を Nature / Cell / APA / Vancouver 等の形式で本文へ引用挿入し、末尾の参考文献リストを自動更新します。</li>
+<li><strong>保存先選択</strong>: ドラフトの保存先をローカルまたは Google Drive から選択できます。</li>
+<li><strong>Gemini AI 論文執筆サポート</strong>: 英文学術校正、査読者視点レビュー、下書き生成・要約をサイドパネルから実行できます。</li>
+</ul>
+</li>
 <li><strong>研究ドキュメント (Document Manager)</strong>: 論文の要約やプロトコルの詳細、研究メモなどをまとまった文章・ボリュームで記述・管理できるリサーチドキュメント機能です。実験種や文献と相互リンク可能で、文献のPDFとドキュメントを左右に並べて参照しながら執筆可能です。</li>
 <li>カレンダーの日付と連動しており、記述したノートはカレンダー上にも表示されます。</li>
 <li><strong>ローカルMarkdown自動同期</strong>: 実験ノートは <code>data/notebooks/</code>、研究ドキュメントは <code>data/documents/</code> 配下にマークダウン（<code>.md</code>）形式で自動保存されます。データベースと常に双方向同期しているため、VSCodeやObsidian等の外部エディタで直接開いて閲覧・編集することも可能です。</li>
+</ul>
+<h3>分析・配列解析・作図・スライド作成 (Analysis, DNA/Protein Viewer &amp; Slide Studio)</h3>
+<p>実験データの時間分析、DNA/タンパク質配列の設計・解析、顕微鏡・泳動画像の定量処理、および学会・ミーティング用のスライド作成と作図を行えます。</p>
+<ul>
+<li><strong>DNA / Protein Viewer (<code>/analysis/sequence</code>)</strong>:
+<ul>
+<li><strong>Benchling風の環状プラスミド／直鎖DNA／タンパク質ビューア</strong>: プロジェクト別フォルダで配列を整理でき、SVG / PNG 形式のベクターマップ出力に対応しています。</li>
+<li><strong>選択位置への直接編集＆Undo</strong>: 配列グリッド上で選択位置への <strong>挿入（前／後）</strong>、選択範囲の <strong>置換・削除</strong> が行え、既存アノテーションの座標も自動追従します（最大20ステップの「元に戻す」対応）。</li>
+<li><strong>制限酵素の認識配列＆切断箇所（点線）表示・バーチャルゲル</strong>: <code>BsaI</code> / <code>BbsI</code> / <code>BsmBI</code> を含む65種以上の標準酵素＋カスタム制限酵素登録に対応。認識配列のハイライトに加え、5'・3'突出や平滑末端の<strong>切断箇所を点線</strong>で直感的に表示し、仮想アガロースゲル電気泳動もシミュレートできます。</li>
+<li><strong>DNA 3読み枠翻訳アノテーション（方向選択可）</strong>: DNA上の選択範囲に対して、Fwd（5'→3'）／Rev（3'→5'）と3種類の読み枠（1/2/3）を自由に組み合わせて配列直下にコドン整列したアミノ酸を表示できる特殊アノテーションを作成できます。</li>
+<li><strong>プライマー設計＆在庫DB双方向連携</strong>: Nearest-Neighbor法による Tm・GC・ヘアピン／ダイマー解析を行い、在庫管理のプライマーDBと双方向同期できます。</li>
+<li><strong>コドン最適化・仮想PCR・in silicoクローニング・照合</strong>: シロイヌナズナ・コムギ・大腸菌・酵母・ヒト向けコドン最適化、仮想PCR、Golden Gate / Gibson / 制限酵素クローニング、ペアワイズアラインメント＆<code>.ab1</code> サンガークロマトグラム表示に対応。</li>
+<li><strong>Addgene URL &amp; GenBank / FASTA インポート</strong>: Addgene のプラスミド URL からの直接取得や、<code>.gb</code> / <code>.gbk</code> / <code>.fasta</code> ファイルのドラッグ＆ドロップ一括取り込みに対応しています。</li>
+</ul>
+</li>
+<li><strong>実験時間分析 (Duration Analysis)</strong>: プロトコルごとの各ブロック・ステップの予定時間と実績時間の乖離を可視化し、実験効率の改善に活用できます。</li>
+<li><strong>画像処理ツール (Image Processor)</strong>: 顕微鏡画像や電気泳動ゲルのROI囲み、蛍光・コロニーの点プロット計測、TIFFファイルのパノラマスティッチングを実行できます。</li>
+<li><strong>スライド作成 (Slide Studio - PPTX出力 &amp; BioRender風作図)</strong>:
+<ul>
+<li><strong>16:9キャンバス編集 &amp; オブジェクト操作</strong>: テキストボックス、基本図形（四角形、角丸、円、三角形、矢印、直線など）を配置・変形・着色できます。クリックでの選択維持や、<code>Ctrl</code>キーを押しながらの複数選択、一括ドラッグ移動、一括複製（<code>Ctrl + D</code>）、一括削除（<code>Delete</code>/<code>Backspace</code>）に対応しています。</li>
+<li><strong>BioRender風バイオ・理化学パーツ (4分類)</strong>:
+<ul>
+<li><strong>生体分子</strong>: DNA二重らせん、環状プラスミド、IgG抗体、球状タンパク質・酵素、リン脂質単体、ATPヌクレオチド、<strong>イオンチャネル</strong>、<strong>単量体受容体（頭部5種バリエーション）</strong>、<strong>受容体ダイマー（ホモ/ヘテロ二量体の頭部組み合わせ自由）</strong>、<strong>7回膜貫通受容体 (GPCR)</strong>、<strong>H⁺ ATPアーゼ (ATP合成酵素)</strong></li>
+<li><strong>細胞・組織</strong>: リン脂質二重膜（直線・S字曲線・湾曲アーチ・円形小胞/リポソーム）、動物細胞（オルガネラ付き）、細菌（鞭毛・線毛付き）、ウイルス（スパイク付き）、神経細胞（ニューロン）</li>
+<li><strong>器官・個体</strong>: 実験マウス、シロイヌナズナ（植物モデル）、脳</li>
+<li><strong>実験器具</strong>: ビーカー（2D平面図 / 3Dリアル立体図）、三角フラスコ（2D平面図 / 3Dリアル立体図）、マイクロピペット、エッペン管、シャーレ（コロニー付き）、96ウェルプレート（3Dアイソメトリック）</li>
+</ul>
+</li>
+<li><strong>細胞膜（リン脂質二重膜）描画</strong>: 直線だけでなく「S字曲線」「湾曲アーチ」「円形小胞/ベシクル」の形状に対応。キャンバス上をドラッグして任意の長さ・位置に描画でき、親水基・疎水基の色や湾曲度を自在に調整可能です。膜タンパク質は膜の上に自由に後から重ねて配置できます。</li>
+<li><strong>受容体頭部バリエーション</strong>: 球状ポケット型、Ig様ドメイン型、フォーク/システインリッチ型、三日月カップ/LRR型、プロペラ円盤型の5種を装備。ダイマー受容体ではサブユニットAとBの頭部を個別に選択でき、ホモダイマー/ヘテロダイマーを自由に構築できます。</li>
+<li><strong>画像挿入</strong>: PC内の実験画像や顕微鏡写真をスライド内に直接取り込んでレイアウトできます。</li>
+<li><strong>複数スライド管理</strong>: 左側のサムネイル一覧からスライドの追加・複製・削除・切り替えが可能です。</li>
+<li><strong>PowerPoint (.pptx) エクスポート</strong>: 作成した全スライド（曲線膜、小胞、膜タンパク質群を含む）を高解像度ベクター/画像として標準PowerPoint形式（<code>.pptx</code>）でダウンロードできます。テキストや図形はPowerPoint上でも編集可能です。</li>
+</ul>
+</li>
 </ul>
 <h3>文献管理 (Literature)</h3>
 <p>研究論文や総説、プレプリント等の書誌情報を一元管理する機能です。</p>
@@ -104,15 +220,28 @@
 <li><strong>BibTeX / RISインポート</strong>: ZoteroやMendeley等の文献管理ソフトからエクスポートしたファイルを一括インポートできます。</li>
 <li><strong>読了トラッキング</strong>: 「Abstract読了」「本文読了」のステータス管理、重要度レーティング、PDFファイルの添付に対応しています。</li>
 </ul>
-<h3>チーム・クラウド共有 (Teams & Cloud Sharing)</h3>
+<h3>チーム・クラウド共有 (Teams &amp; Cloud Sharing)</h3>
 <p>Supabaseアカウントと連携することで、研究室・チームメンバー間でリソースを相互に共有できます。</p>
 <ul>
 <li><strong>実験種・プロトコル共有</strong>: 確立した実験手順をチームに共有し、他のメンバーが自身のローカル環境にワンクリックでインポートできます。</li>
 <li><strong>文献・研究ドキュメント共有</strong>: 重要な文献やリサーチドキュメントをチームと共有・同期できます。ドキュメントに紐づく実験種や文献も自動的にチームへ共有され、インポート時にリレーションが自動復元されます。</li>
 </ul>
-<h3>設定 (Settings)</h3>
+<h3>投票・日程調整 ＆ 外部公開機能 (Polls &amp; Public Scheduling - tonton代替)</h3>
+<p>ミーティングの日程調整（時間単位マトリクス）やアンケート調査を行える機能です。LabFlow内のチーム共有だけでなく、**アカウントを持たない外部の共同研究者や学生にもパスワード付きURLで公開（GitHub Pages対応）**できます。</p>
+<ul>
+<li><strong>時間単位マトリクス＆ドラッグ塗りつぶし</strong>: 15分・30分・60分刻みで時間帯を設定し、<code>◎（優先度高）</code> / <code>◯（参加可能）</code> / <code>△（未定・条件付）</code> / <code>✕（参加不可）</code> のブラシを選んでマウスドラッグで直感的にスケジュールを入力できます。日ごとの一括可否設定にも対応しています。</li>
+<li><strong>パスワード保護付きの外部公開リンク発行</strong>: 日程調整の詳細画面から「外部公開リンク発行」をクリックし、閲覧・回答用パスワードを設定すると、GitHub Pages等の公開URLとパスワードの案内文をワンクリックでコピーできます（パスワードはSupabase側の <code>pgcrypto</code> RPCで安全に検証されます）。</li>
+<li><strong>アカウント不要の名前入力回答・再編集</strong>: 外部の参加者は共有URLを開いてパスワードを入力するだけで、名前と一言コメントを添えて回答できます。回答者一覧から自分の名前をクリックすれば、いつでも回答の再編集が可能です。</li>
+<li><strong>おすすめ候補日時の自動ランキング＆同期</strong>: 全員の回答から参加可能人数が多く不参加（✕）がいない最適な時間帯を自動でハイライト表示します。外部からの回答は「外部回答を同期」ボタンでLabFlow本体へ即座に取り込めます。</li>
+<li><strong>Web単体での新規作成＆サイト合言葉ロック</strong>: GitHub Pages上にデプロイした単体Webページ（<code>npm run build:public-polls</code> で生成）から直接新しい日程調整を作成することも可能です。必要に応じてサイト全体に合言葉ロックをかけることもできます。</li>
+</ul>
+<h3>設定・テーマ・Gemini AI・季節イベントアイコン (Settings)</h3>
 <p>アプリ全体の設定を行う画面です。</p>
 <ul>
+<li><strong>8種類のデザインテーマ</strong>: ライト、ダーク、システムに加え、<strong>フォレスト</strong>（緑×ブラウン）、<strong>ドリーミー</strong>（淡い水色×ピンク）、<strong>メタリック</strong>（近未来的金属質感×ブルー）、<strong>チェダーチーズ</strong>（鮮やかなイエロー）、<strong>プレシャスパープル</strong>（深みのある暗紫×鮮やかな紫）から好みに合わせて切り替えられます。</li>
+<li><strong>10種類の季節イベントアイコン</strong>: お正月・バレンタイン・桜・梅雨（紫陽花＆カタツムリ）・七夕・お月見・ノーベル賞発表週間・ハロウィン・紅葉・クリスマスの期間中、LabFlow のフラスコアイコンとブラウザタブのファビコンが自動で季節仕様に変化します（設定画面から自動／OFF／即時プレビュー切替可能）。</li>
+<li><strong>Gemini AI アシスタント設定</strong>: Google AI Studio の API キー取得ガイドと接続テスト機能を備え、論文エディタ・実験ノート・文献管理・DNA/Protein Viewer で Gemini API による支援を利用できます（キーはローカルサーバー内にのみ安全に保存され、未発表データ保護のため <code>store: false</code> で通信します）。</li>
+<li><strong>日英バイリンガル切替</strong>: 日本語と英語の UI をワンクリックで切り替えられます。</li>
 <li><strong>システムアップデート</strong>: GitHubから最新バージョンをダウンロードし、ワンクリックでシステムをアップデートできます。</li>
 <li><strong>バックアップの作成と復元</strong>: 現在の全データを含むファイル（.db形式）をダウンロードしてバックアップできます。また、過去のバックアップファイルを選択して「復元（Restore）」することも可能です。</li>
 <li><strong>メール通知機能 (SMTP設定)</strong>: Gmail等を設定することで、毎朝の「今日の予定」や夕方の「リマインダー」をメールで受け取ることができます。</li>
@@ -127,6 +256,5 @@
 <li><strong>毎日の作業</strong>: 「ダッシュボード」を確認しながら本日のタスクやリンク集を活用し、完了したらチェックを入れます。定期的にバックアップを取得してください。</li>
 </ol>
 
-    </body>
-    </html>
-  
+</body>
+</html>

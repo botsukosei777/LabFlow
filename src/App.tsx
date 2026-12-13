@@ -1,10 +1,11 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { Suspense, lazy, createContext, useState, useCallback, useEffect } from 'react';
 import Layout from './components/layout/Layout';
 import { AuthProvider } from './contexts/AuthContext';
 import { ProtectedRoute } from './components/ProtectedRoute';
 import type { Toast, ToastType } from './types';
 import { api } from './api/client';
+import { applyTheme, getStoredTheme } from './utils/theme';
 
 // Lazy load pages
 const Dashboard = lazy(() => import('./pages/Dashboard'));
@@ -24,6 +25,7 @@ const PollDetail = lazy(() => import('./pages/PollDetail'));
 const Settings = lazy(() => import('./pages/Settings'));
 const Login = lazy(() => import('./pages/Login'));
 const Register = lazy(() => import('./pages/Register'));
+const PublicScheduleApp = lazy(() => import('./public-polls/PublicScheduleApp'));
 
 // Toast Context
 export const ToastContext = createContext<{
@@ -38,15 +40,25 @@ function LoadingFallback() {
   );
 }
 
+function NotebookIndexRedirect() {
+  const location = useLocation();
+  return <Navigate to={`/notebook/documents${location.search}`} replace />;
+}
+
 // Theme provider logic is integrated here for simplicity
 function ThemeManager({ children }: { children: React.ReactNode }) {
   useEffect(() => {
-    const theme = localStorage.getItem('labflow-theme') || 'light';
-    if (theme === 'dark' || (theme === 'system' && window.matchMedia('(prefers-color-scheme: dark)').matches)) {
-      document.documentElement.classList.add('dark-theme');
-    } else {
-      document.documentElement.classList.remove('dark-theme');
-    }
+    const current = getStoredTheme();
+    applyTheme(current, false);
+
+    const media = window.matchMedia('(prefers-color-scheme: dark)');
+    const handleOsChange = () => {
+      if (getStoredTheme() === 'system') {
+        applyTheme('system', false);
+      }
+    };
+    media.addEventListener?.('change', handleOsChange);
+    return () => media.removeEventListener?.('change', handleOsChange);
   }, []);
   
   return <>{children}</>;
@@ -76,6 +88,7 @@ export default function App() {
               <Routes>
                 <Route path="/login" element={<Login />} />
                 <Route path="/register" element={<Register />} />
+                <Route path="/public-polls" element={<PublicScheduleApp />} />
                 
                 <Route element={<ProtectedRoute />}>
                   <Route element={<Layout />}>
@@ -83,11 +96,15 @@ export default function App() {
                     <Route path="/calendar" element={<Calendar />} />
                     <Route path="/experiments" element={<ExperimentTypes />} />
                     <Route path="/experiments/:id" element={<ExperimentDetail />} />
-                    <Route path="/notebook" element={<Notebook />} />
+                    <Route path="/notebook" element={<NotebookIndexRedirect />} />
+                    <Route path="/notebook/documents" element={<Notebook />} />
+                    <Route path="/notebook/papereditor" element={<Notebook />} />
+                    <Route path="/notebook/:tab" element={<Notebook />} />
                     <Route path="/analysis" element={<Navigate to="/analysis/experiment_time" replace />} />
                     <Route path="/analysis/experiment_time" element={<Analysis />} />
                     <Route path="/analysis/image_analysis" element={<Analysis />} />
                     <Route path="/analysis/slides" element={<Analysis />} />
+                    <Route path="/analysis/sequence" element={<Analysis />} />
                     <Route path="/analysis/:tab" element={<Analysis />} />
                     <Route path="/literature" element={<Literature />} />
                     <Route path="/milestones" element={<Milestones />} />

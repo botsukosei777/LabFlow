@@ -1,7 +1,7 @@
 import { useState, useEffect, useContext } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router-dom';
-import { CheckSquare, Plus, Trash2, Edit, CalendarDays, Share2, Users } from 'lucide-react';
+import { CheckSquare, Plus, Trash2, Edit, CalendarDays, Share2, Users, Globe } from 'lucide-react';
 import { api } from '../api/client';
 import { ToastContext } from '../App';
 import type { Poll } from '../types';
@@ -107,7 +107,7 @@ export default function Polls() {
           timeEnd: form.timeEnd,
           intervalMin: form.intervalMin
         };
-        payload.options = form.scheduleDates;
+        payload.options = options;
       } else {
         payload.settings = {
           questions: []
@@ -136,6 +136,13 @@ export default function Polls() {
           console.warn('Failed to delete from cloud', e);
         }
       }
+      if (poll?.public_id) {
+        try {
+          await api.delete(`/polls/${id}/publish-public`);
+        } catch (e) {
+          console.warn('Failed to delete public poll from cloud', e);
+        }
+      }
       await api.delete(`/polls/${id}`);
       setPolls(polls.filter(p => p.id !== id));
       addToast('success', t('common.deletedSuccessfully'));
@@ -160,25 +167,35 @@ export default function Polls() {
 
   return (
     <div className="max-w-6xl mx-auto py-6 px-4">
-      <div className="flex justify-between items-center mb-6">
+      <div className="flex flex-wrap justify-between items-center gap-3 mb-6">
         <div>
           <h1 className="text-2xl font-bold">{t('polls.title', '投票・日程調整')}</h1>
           <p className="text-sm mt-1" style={{ color: 'var(--text-secondary)' }}>{t('polls.subtitle', 'ミーティングの日程調整やアンケート調査')}</p>
         </div>
-        <button 
-          className="btn btn-primary"
-          onClick={() => {
-            setForm({ 
-              title: '', description: '', type: 'survey', deadline: '', 
-              timeStart: '09:00', timeEnd: '18:00', intervalMin: 15,
-              surveyOptions: [''], scheduleDates: []
-            }); 
-            setShowCreateModal(true); 
-          }}
-        >
-          <Plus size={18} />
-          {t('polls.newPoll', '新規作成')}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            className="btn btn-secondary"
+            onClick={() => window.open('/public-polls', '_blank')}
+            title={t('polls.openPublicToolHint', '外部公開・GitHub Pages用の単体日程調整ページを開きます')}
+          >
+            <Globe size={18} />
+            {t('polls.openPublicTool', '外部公開Web版')}
+          </button>
+          <button 
+            className="btn btn-primary"
+            onClick={() => {
+              setForm({ 
+                title: '', description: '', type: 'survey', deadline: '', 
+                timeStart: '09:00', timeEnd: '18:00', intervalMin: 15,
+                surveyOptions: [''], scheduleDates: []
+              }); 
+              setShowCreateModal(true); 
+            }}
+          >
+            <Plus size={18} />
+            {t('polls.newPoll', '新規作成')}
+          </button>
+        </div>
       </div>
 
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -205,6 +222,11 @@ export default function Polls() {
                 </span>
                 
                 <div className="flex gap-1" onClick={e => e.stopPropagation()}>
+                  {poll.public_id && (
+                    <span className="p-1.5 text-teal-600 bg-teal-50 dark:bg-teal-900/20 dark:text-teal-300 rounded-md" title={t('polls.publicShared', '外部公開リンク発行済み')}>
+                      <Globe size={16} />
+                    </span>
+                  )}
                   {poll.shared_id ? (
                     <span className="p-1.5 text-indigo-500 bg-indigo-50 dark:bg-indigo-900/20 rounded-md" title={t('polls.sharedToTeam', 'チームに共有済み')}>
                       <Users size={16} />

@@ -3,8 +3,9 @@ import { useTranslation } from 'react-i18next';
 import {
   RotateCw, RotateCcw, FlipHorizontal, FlipVertical,
   Check, X, Crop as CropIcon, RefreshCw, Type, Trash2,
-  Circle, ArrowRight, Hash, XCircle
+  Circle, ArrowRight, Hash, XCircle, Sliders, SunMedium, Loader2
 } from 'lucide-react';
+import { isTiffFile, convertTiffToPngFile, convertTiffToPngBlob } from '../../utils/tiffConverter';
 
 export interface ImageCropModalProps {
   isOpen: boolean;
@@ -74,6 +75,12 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   const [aspectRatio, setAspectRatio] = useState<'free' | '1:1' | '4:3' | '16:9'>('free');
   const [altText, setAltText] = useState<string>('');
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
+  const [workingFile, setWorkingFile] = useState<File | null>(null);
+  const [isConvertingTiff, setIsConvertingTiff] = useState<boolean>(false);
+  const [isTiffSource, setIsTiffSource] = useState<boolean>(false);
+  const [brightness, setBrightness] = useState<number>(0); // -100..+100
+  const [contrast, setContrast] = useState<number>(0); // -100..+100
+  const [showAdjustPanel, setShowAdjustPanel] = useState<boolean>(false);
 
   // Annotations & stamps state
   const [annotations, setAnnotations] = useState<TextAnnotation[]>([]);
@@ -105,6 +112,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
   useEffect(() => {
     if (!isOpen || (!file && !imageUrl)) {
       setImageElement(null);
+      setWorkingFile(null);
       return;
     }
 
@@ -121,43 +129,103 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     setSelectedAnnotationId(null);
     setNextNumberCounter(1);
     setActiveStampTool('none');
+    setBrightness(0);
+    setContrast(0);
+    setShowAdjustPanel(false);
 
     let objectUrl = '';
     let isCancelled = false;
 
     if (file) {
-      objectUrl = URL.createObjectURL(file);
-      const img = new Image();
-      img.onload = () => {
-        if (!isCancelled) setImageElement(img);
-      };
-      img.src = objectUrl;
+      if (isTiffFile(file)) {
+        setIsConvertingTiff(true);
+        setIsTiffSource(true);
+        convertTiffToPngFile(file)
+          .then(pngFile => {
+            if (isCancelled) return;
+            setWorkingFile(pngFile);
+            setIsConvertingTiff(false);
+            objectUrl = URL.createObjectURL(pngFile);
+            const img = new Image();
+            img.onload = () => {
+              if (!isCancelled) setImageElement(img);
+            };
+            img.onerror = () => {
+              if (!isCancelled) setIsConvertingTiff(false);
+            };
+            img.src = objectUrl;
+          })
+          .catch(err => {
+            console.error('Failed to convert TIFF to PNG:', err);
+            if (!isCancelled) {
+              setIsConvertingTiff(false);
+              alert(t('notebook.cropModal.tiffConvertError', 'TIFF画像の変換に失敗しました: ') + (err.message || ''));
+            }
+          });
+      } else {
+        setIsTiffSource(false);
+        setWorkingFile(file);
+        objectUrl = URL.createObjectURL(file);
+        const img = new Image();
+        img.onload = () => {
+          if (!isCancelled) setImageElement(img);
+        };
+        img.src = objectUrl;
+      }
     } else if (imageUrl) {
-      // Fetch as Blob to prevent canvas taint when exporting cropped image
-      fetch(imageUrl)
-        .then(res => {
-          if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          return res.blob();
-        })
-        .then(blob => {
-          if (isCancelled) return;
-          objectUrl = URL.createObjectURL(blob);
-          const img = new Image();
-          img.onload = () => {
-            if (!isCancelled) setImageElement(img);
-          };
-          img.src = objectUrl;
-        })
-        .catch(err => {
-          console.warn('Failed to fetch imageUrl as blob, falling back to direct src:', err);
-          if (isCancelled) return;
-          const img = new Image();
-          img.crossOrigin = 'anonymous';
-          img.onload = () => {
-            if (!isCancelled) setImageElement(img);
-          };
-          img.src = imageUrl;
-        });
+      if (isTiffFile(imageUrl)) {
+        setIsConvertingTiff(true);
+        setIsTiffSource(true);
+        fetch(imageUrl)
+          .then(res => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.blob();
+          })
+          .then(blob => convertTiffToPngBlob(blob))
+          .then(result => {
+            if (isCancelled) return;
+            setIsConvertingTiff(false);
+            objectUrl = URL.createObjectURL(result.blob);
+            const img = new Image();
+            img.onload = () => {
+              if (!isCancelled) setImageElement(img);
+            };
+            img.onerror = () => {
+              if (!isCancelled) setIsConvertingTiff(false);
+            };
+            img.src = objectUrl;
+          })
+          .catch(err => {
+            console.error('Failed to convert TIFF imageUrl to PNG:', err);
+            if (!isCancelled) setIsConvertingTiff(false);
+          });
+      } else {
+        setIsTiffSource(false);
+        fetch(imageUrl)
+          .then(res => {
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            return res.blob();
+          })
+          .then(blob => {
+            if (isCancelled) return;
+            objectUrl = URL.createObjectURL(blob);
+            const img = new Image();
+            img.onload = () => {
+              if (!isCancelled) setImageElement(img);
+            };
+            img.src = objectUrl;
+          })
+          .catch(err => {
+            console.warn('Failed to fetch imageUrl as blob, falling back to direct src:', err);
+            if (isCancelled) return;
+            const img = new Image();
+            img.crossOrigin = 'anonymous';
+            img.onload = () => {
+              if (!isCancelled) setImageElement(img);
+            };
+            img.src = imageUrl;
+          });
+      }
     }
 
     return () => {
@@ -166,9 +234,9 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
         URL.revokeObjectURL(objectUrl);
       }
     };
-  }, [isOpen, file, imageUrl, initialAltText]);
+  }, [isOpen, file, imageUrl, initialAltText, t]);
 
-  // Draw rotated/flipped preview onto canvas
+  // Draw rotated/flipped preview onto canvas with real-time brightness/contrast filters
   useEffect(() => {
     if (!imageElement || !canvasRef.current) return;
 
@@ -197,11 +265,18 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
     ctx.rotate((rotation * Math.PI) / 180);
     ctx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
 
+    // Apply brightness and contrast filters
+    const filterParts: string[] = [];
+    if (brightness !== 0) filterParts.push(`brightness(${100 + brightness}%)`);
+    if (contrast !== 0) filterParts.push(`contrast(${100 + contrast}%)`);
+    ctx.filter = filterParts.length > 0 ? filterParts.join(' ') : 'none';
+
     const drawW = isRotated90 ? targetH : targetW;
     const drawH = isRotated90 ? targetW : targetH;
     ctx.drawImage(imageElement, -drawW / 2, -drawH / 2, drawW, drawH);
+    ctx.filter = 'none';
     ctx.restore();
-  }, [imageElement, rotation, flipH, flipV]);
+  }, [imageElement, rotation, flipH, flipV, brightness, contrast]);
 
   // Rotate handlers
   const handleRotateLeft = () => {
@@ -669,7 +744,15 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
       rotCtx.translate(rotW / 2, rotH / 2);
       rotCtx.rotate((rotation * Math.PI) / 180);
       rotCtx.scale(flipH ? -1 : 1, flipV ? -1 : 1);
+
+      // Apply brightness and contrast filters
+      const filterParts: string[] = [];
+      if (brightness !== 0) filterParts.push(`brightness(${100 + brightness}%)`);
+      if (contrast !== 0) filterParts.push(`contrast(${100 + contrast}%)`);
+      rotCtx.filter = filterParts.length > 0 ? filterParts.join(' ') : 'none';
+
       rotCtx.drawImage(imageElement, -imageElement.naturalWidth / 2, -imageElement.naturalHeight / 2);
+      rotCtx.filter = 'none';
 
       // 2. Crop to selected area
       const cropPixelX = Math.round((crop.x / 100) * rotW);
@@ -705,7 +788,7 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
         });
       }
 
-      const mimeType = file?.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
+      const mimeType = (!isTiffSource && file?.type === 'image/jpeg') ? 'image/jpeg' : 'image/png';
       outCanvas.toBlob(async (blob) => {
         if (!blob) {
           throw new Error('Canvas to blob conversion failed');
@@ -723,10 +806,17 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
 
   // Insert original file without crop/rotation
   const handleConfirmOriginal = async () => {
-    if (file) {
+    // If brightness or contrast was adjusted, process through cropped canvas to bake in adjustments
+    if (brightness !== 0 || contrast !== 0) {
+      await handleConfirmCropped();
+      return;
+    }
+
+    const fileToUse = workingFile || file;
+    if (fileToUse) {
       setIsProcessing(true);
       try {
-        await onConfirm(file, altText.trim() || 'image');
+        await onConfirm(fileToUse, altText.trim() || 'image');
         onClose();
       } catch (err) {
         console.error('Failed to insert original image:', err);
@@ -811,6 +901,24 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
               }`}
             >
               <FlipVertical className="w-3.5 h-3.5" />
+            </button>
+
+            {/* Brightness / Contrast adjustments toggle button */}
+            <button
+              type="button"
+              onClick={() => setShowAdjustPanel(prev => !prev)}
+              title={t('notebook.cropModal.adjustBrightnessContrast', '明るさ・コントラストの調整')}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-md border transition-all ${
+                showAdjustPanel || brightness !== 0 || contrast !== 0
+                  ? 'bg-amber-500/20 text-amber-300 border-amber-500/40 ring-1 ring-amber-400/30'
+                  : 'bg-white/5 hover:bg-white/10 text-gray-200 border-white/10'
+              }`}
+            >
+              <SunMedium className="w-3.5 h-3.5 text-amber-400" />
+              <span>{t('notebook.cropModal.adjust', '明暗調整')}</span>
+              {(brightness !== 0 || contrast !== 0) && (
+                <span className="w-1.5 h-1.5 rounded-full bg-amber-400 ml-0.5" />
+              )}
             </button>
 
             <span className="w-px h-4 bg-white/15 mx-0.5" />
@@ -1156,10 +1264,84 @@ export const ImageCropModal: React.FC<ImageCropModalProps> = ({
           </div>
         </div>
 
+        {/* Brightness & Contrast Adjustment Panel */}
+        {showAdjustPanel && (
+          <div className="flex flex-wrap items-center justify-between gap-4 px-5 py-2.5 bg-amber-950/30 border-b border-amber-500/20 text-xs animate-fade-in">
+            <div className="flex items-center gap-5 flex-wrap">
+              {/* Brightness slider */}
+              <div className="flex items-center gap-2">
+                <span className="text-amber-200/90 font-medium flex items-center gap-1">
+                  <SunMedium className="w-3.5 h-3.5 text-amber-400" />
+                  {t('notebook.cropModal.brightness', '明るさ')}:
+                </span>
+                <input
+                  type="range"
+                  min="-100"
+                  max="100"
+                  step="1"
+                  value={brightness}
+                  onChange={(e) => setBrightness(parseInt(e.target.value, 10))}
+                  className="w-28 accent-amber-500 cursor-pointer"
+                />
+                <span className="text-gray-300 font-mono w-8 text-right">
+                  {brightness > 0 ? `+${brightness}` : brightness}
+                </span>
+              </div>
+
+              {/* Contrast slider */}
+              <div className="flex items-center gap-2">
+                <span className="text-amber-200/90 font-medium flex items-center gap-1">
+                  <Sliders className="w-3.5 h-3.5 text-amber-400" />
+                  {t('notebook.cropModal.contrast', 'コントラスト')}:
+                </span>
+                <input
+                  type="range"
+                  min="-100"
+                  max="100"
+                  step="1"
+                  value={contrast}
+                  onChange={(e) => setContrast(parseInt(e.target.value, 10))}
+                  className="w-28 accent-amber-500 cursor-pointer"
+                />
+                <span className="text-gray-300 font-mono w-8 text-right">
+                  {contrast > 0 ? `+${contrast}` : contrast}
+                </span>
+              </div>
+
+              {/* Reset Brightness/Contrast */}
+              <button
+                type="button"
+                onClick={() => {
+                  setBrightness(0);
+                  setContrast(0);
+                }}
+                disabled={brightness === 0 && contrast === 0}
+                className="px-2 py-0.5 rounded bg-white/10 hover:bg-white/15 text-[11px] text-gray-300 border border-white/10 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {t('notebook.cropModal.resetAdjust', '明暗リセット')}
+              </button>
+            </div>
+
+            {/* TIFF auto-contrast badge if converted from TIFF */}
+            {isTiffSource && (
+              <div className="flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 text-[11px]">
+                <span>🔬</span>
+                <span>{t('notebook.cropModal.autoContrastBadge', '蛍光自動階調補正 (Auto B&C)')}</span>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Viewport Canvas & Crop Box Area */}
         <div
-          className="flex-1 min-h-[300px] max-h-[420px] p-4 flex items-center justify-center bg-black/50 overflow-hidden select-none"
+          className="relative flex-1 min-h-[300px] max-h-[420px] p-4 flex items-center justify-center bg-black/50 overflow-hidden select-none"
         >
+          {isConvertingTiff && (
+            <div className="absolute inset-0 z-50 bg-slate-900/85 backdrop-blur-sm flex flex-col items-center justify-center gap-3 text-white">
+              <Loader2 className="w-8 h-8 text-indigo-400 animate-spin" />
+              <span className="text-sm font-medium">{t('notebook.cropModal.convertingTiff', 'TIFF画像を変換・蛍光補正中...')}</span>
+            </div>
+          )}
           <div
             ref={containerRef}
             className={`relative inline-block border border-white/10 rounded-lg shadow-xl overflow-hidden ${

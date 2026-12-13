@@ -20,7 +20,8 @@ import {
   handleMarkdownDropWithCrop,
   uploadImageFile,
   insertTextAtCursor,
-  ImageCropModal
+  ImageCropModal,
+  TableInsertModal
 } from '../utils/markdownConfig';
 
 export default function SubProtocols() {
@@ -30,6 +31,12 @@ export default function SubProtocols() {
   const [cropModalOpen, setCropModalOpen] = useState(false);
   const [cropFile, setCropFile] = useState<File | null>(null);
   const [cropTargetApi, setCropTargetApi] = useState<{
+    replaceSelection?: (text: string) => void;
+    textarea?: HTMLTextAreaElement;
+  } | null>(null);
+
+  const [tableModalOpen, setTableModalOpen] = useState(false);
+  const [tableTargetApi, setTableTargetApi] = useState<{
     replaceSelection?: (text: string) => void;
     textarea?: HTMLTextAreaElement;
   } | null>(null);
@@ -59,6 +66,19 @@ export default function SubProtocols() {
     }
   };
 
+  const handleInsertTable = (markdown: string) => {
+    if (tableTargetApi?.replaceSelection) {
+      tableTargetApi.replaceSelection(markdown);
+    } else if (tableTargetApi?.textarea) {
+      insertTextAtCursor(tableTargetApi.textarea, markdown);
+    } else {
+      setSubProtocolForm(prev => ({
+        ...prev,
+        content: prev.content ? `${prev.content}${markdown}` : markdown,
+      }));
+    }
+  };
+
   const customCommands = useMemo(() => {
     return getCustomMdCommands(
       t('notebook.mathInline', '数式 (インライン): $...$'),
@@ -66,7 +86,18 @@ export default function SubProtocols() {
       t('notebook.insertImage', '画像を挿入 (PC内の画像ファイルを選択)'),
       (file, api) => handleOpenCrop(file, api),
       t('notebook.superscript', '上付き文字: <sup>...</sup>'),
-      t('notebook.subscript', '下付き文字: <sub>...</sub>')
+      t('notebook.subscript', '下付き文字: <sub>...</sub>'),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      t('notebook.insertTableCommand', '表を挿入 (行・列数を指定)'),
+      (api) => {
+        setTableTargetApi({ replaceSelection: (text: string) => api.replaceSelection(text) });
+        setTableModalOpen(true);
+      }
     );
   }, [t, handleOpenCrop]);
   const [subProtocols, setSubProtocols] = useState<SubProtocol[]>([]);
@@ -295,6 +326,16 @@ export default function SubProtocols() {
           setCropTargetApi(null);
         }}
         onConfirm={handleCropConfirm}
+      />
+
+      {/* ─── Table Insert Modal (Specify Rows & Columns) ─── */}
+      <TableInsertModal
+        isOpen={tableModalOpen}
+        onClose={() => {
+          setTableModalOpen(false);
+          setTableTargetApi(null);
+        }}
+        onInsertTable={handleInsertTable}
       />
     </div>
   );

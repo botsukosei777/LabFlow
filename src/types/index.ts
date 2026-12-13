@@ -345,6 +345,7 @@ export interface Poll {
   deadline?: string;
   settings: any;
   shared_id?: string;
+  public_id?: string;
   created_at: string;
   updated_at: string;
   options?: PollOption[];
@@ -396,4 +397,68 @@ export interface ResearchDocument {
   linked_experiment_types?: ExperimentType[];
   linked_literatures?: LiteratureItem[];
 }
+
+// Manuscripts (Word-like Paper Editor)
+export interface ManuscriptWordLimitConfig {
+  total?: number;
+  sections?: Record<string, number>;
+  autoHeadingSections?: boolean;
+}
+
+export type ManuscriptStorageType = 'local' | 'local_folder' | 'google_drive_desktop' | 'google_drive_api';
+
+export interface Manuscript {
+  id: number;
+  user_id: number;
+  title: string;
+  subtitle: string;
+  authors: string;
+  target_journal: string;
+  template_type: string;
+  content_html: string;
+  content_text: string;
+  word_limit_config: ManuscriptWordLimitConfig;
+  linked_literature_ids: number[];
+  tags: string[];
+  current_version_label: string;
+  storage_type?: ManuscriptStorageType;
+  storage_path?: string;
+  google_drive_file_id?: string;
+  last_synced_at?: string;
+  version_count?: number;
+  open_comment_count?: number;
+  word_count?: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ManuscriptVersion {
+  id: number;
+  manuscript_id: number;
+  user_id: number;
+  version_number: number;
+  version_label: string;
+  commit_message: string;
+  is_auto: number | boolean;
+  title: string;
+  content_html: string;
+  content_text: string;
+  target_journal: string;
+  word_count: number;
+  created_at: string;
+}
+
+export interface ManuscriptComment {
+  id: number;
+  manuscript_id: number;
+  user_id: number;
+  author_name: string;
+  quote_text: string;
+  section_heading: string;
+  comment_text: string;
+  status: 'open' | 'resolved';
+  created_at: string;
+  updated_at: string;
+}
+
 

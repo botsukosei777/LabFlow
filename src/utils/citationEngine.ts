@@ -645,18 +645,19 @@ export function processCitations(
 
       return `(${labels.join('; ')})`;
     } else {
-      // Numbered styles
+      // Numbered styles with automatic range compression (e.g. 1,2,3,5 -> 1–3,5)
       const nums = ids.map((id: number) => idToSeqMap.get(id) || id);
+      const compressed = compressCitationNumbers(nums, styleId === 'science' || styleId === 'pnas' || styleId === 'jbc' ? ', ' : ',');
 
       if (styleId === 'nature') {
-        // Nature: Superscript numbers: <sup>1</sup> or <sup>1,2</sup>
-        return `<sup>[${nums.join(',')}]</sup>`;
+        // Nature: Superscript numbers: <sup>1</sup> or <sup>1–3</sup>
+        return `<sup>[${compressed}]</sup>`;
       } else if (styleId === 'science' || styleId === 'pnas' || styleId === 'jbc') {
-        // Parentheses (1) or (1, 2)
-        return `(${nums.join(', ')})`;
+        // Parentheses (1) or (1–3, 5)
+        return `(${compressed})`;
       } else {
-        // NAR, PLOS: [1] or [1,2]
-        return `[${nums.join(',')}]`;
+        // NAR, PLOS: [1] or [1–3]
+        return `[${compressed}]`;
       }
     }
   });
@@ -667,4 +668,130 @@ export function processCitations(
     bibliographyMarkdown,
     bibliographyHtml
   };
+}
+
+/**
+ * Compresses consecutive citation numbers into en-dash ranges.
+ * e.g. [1, 2, 3, 5, 7, 8] => "1–3,5,7,8" (3+ consecutive compressed to 1–3; 2 consecutive kept as 7,8)
+ */
+export function compressCitationNumbers(nums: number[], sep = ','): string {
+  const uniqueSorted = Array.from(new Set(nums)).sort((a, b) => a - b);
+  if (uniqueSorted.length === 0) return '';
+  const ranges: string[] = [];
+  let start = uniqueSorted[0]!;
+  let prev = start;
+
+  const pushRange = (s: number, e: number) => {
+    if (e - s >= 2) {
+      ranges.push(`${s}–${e}`);
+    } else if (e > s) {
+      ranges.push(`${s}${sep}${e}`);
+    } else {
+      ranges.push(`${s}`);
+    }
+  };
+
+  for (let i = 1; i < uniqueSorted.length; i++) {
+    const curr = uniqueSorted[i]!;
+    if (curr === prev + 1) {
+      prev = curr;
+    } else {
+      pushRange(start, prev);
+      start = curr;
+      prev = curr;
+    }
+  }
+  pushRange(start, prev);
+  return ranges.join(sep);
+}
+
+/**
+ * Formats an inline citation label for WYSIWYG rich text nodes (Tiptap / DOCX / PDF).
+ */
+export function formatInlineCitationLabel(
+  litIds: number[],
+  idToSeqMap: Map<number, number>,
+  literatureMap: Map<number, LiteratureItem>,
+  styleId: CitationStyleId = 'nature'
+): { text: string; isSuperscript: boolean; isItalic?: boolean } {
+  const styleDef = CITATION_STYLES.find(s => s.id === styleId) || CITATION_STYLES[0]!;
+  if (litIds.length === 0) return { text: '[?]', isSuperscript: false };
+
+  if (styleDef.category === 'author_date') {
+    const labels = litIds.map(id => {
+      const item = literatureMap.get(id);
+      if (item) {
+        return getAuthorDateLabel(item.authors, item.year);
+      }
+      return `#${id}`;
+    });
+    if (styleId === 'embo') {
+      const emboLabels = labels.map(l => l.replace(/, (\d{4}|n\.d\.)/g, ' $1'));
+      return { text: `(${emboLabels.join('; ')})`, isSuperscript: false };
+    }
+    return { text: `(${labels.join('; ')})`, isSuperscript: false };
+  } else {
+    const nums = litIds.map(id => idToSeqMap.get(id) ?? id);
+    const sep = styleId === 'science' || styleId === 'pnas' || styleId === 'jbc' ? ', ' : ',';
+    const compressed = compressCitationNumbers(nums, sep);
+    if (styleId === 'nature') {
+      return { text: compressed, isSuperscript: true };
+    } else if (styleId === 'science') {
+      return { text: `(${compressed})`, isSuperscript: false, isItalic: true };
+    } else if (styleId === 'pnas' || styleId === 'jbc') {
+      return { text: `(${compressed})`, isSuperscript: false };
+    } else {
+      return { text: `[${compressed}]`, isSuperscript: false };
+    }
+  }
+}
+
+/**
+ * Formats a bibliography item as plain text segments (with bold/italic flags) for native DOCX generation.
+ */
+export interface BibTextRun {
+  text: string;
+  bold?: boolean;
+  italic?: boolean;
+  link?: string;
+}
+
+export function formatBibliographyRuns(
+  seqNumber: number,
+  lit: LiteratureItem,
+  styleId: CitationStyleId
+): BibTextRun[] {
+  const { html } = formatBibliographyItem(seqNumber, lit, styleId);
+  // Parse simple tags: <em>, <strong>, <a href="...">
+  const runs: BibTextRun[] = [];
+  const tokenRegex = /(<em[^>]*>[\s\S]*?<\/em>|<strong[^>]*>[\s\S]*?<\/strong>|<a[^>]*href="([^"]*)"[^>]*>[\s\S]*?<\/a>)/gi;
+  let lastIdx = 0;
+  let match: RegExpExecArray | null;
+
+  const decodeEntities = (s: string) =>
+    s
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#039;/g, "'");
+
+  while ((match = tokenRegex.exec(html)) !== null) {
+    if (match.index > lastIdx) {
+      runs.push({ text: decodeEntities(html.slice(lastIdx, match.index)) });
+    }
+    const token = match[0]!;
+    if (/^<em/i.test(token)) {
+      runs.push({ text: decodeEntities(token.replace(/<\/?em[^>]*>/gi, '')), italic: true });
+    } else if (/^<strong/i.test(token)) {
+      runs.push({ text: decodeEntities(token.replace(/<\/?strong[^>]*>/gi, '')), bold: true });
+    } else if (/^<a/i.test(token)) {
+      runs.push({ text: decodeEntities(token.replace(/<\/?a[^>]*>/gi, '')), link: match[2] });
+    }
+    lastIdx = match.index + token.length;
+  }
+  if (lastIdx < html.length) {
+    runs.push({ text: decodeEntities(html.slice(lastIdx)) });
+  }
+  return runs;
 }

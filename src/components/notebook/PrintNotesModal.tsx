@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { Printer, X, Calendar, ArrowUpDown, Scissors, ShieldCheck } from 'lucide-react';
 import { format, subDays, startOfMonth, endOfMonth, subMonths } from 'date-fns';
 import MDEditor from '@uiw/react-md-editor';
+import MarkdownIt from 'markdown-it';
 import { mdRemarkPlugins, mdRehypePlugins } from '../../utils/markdownConfig';
 import type { LiteratureItem } from '../../types';
 import {
@@ -11,6 +12,8 @@ import {
   type CitationStyleId,
   processCitations
 } from '../../utils/citationEngine';
+
+const mdParser = new MarkdownIt({ html: true });
 
 interface Note {
   id: number;
@@ -48,112 +51,125 @@ const parseTags = (tagsStr?: string) => {
 };
 
 /**
- * Splits markdown content into atomic blocks while keeping images, captions/legends,
- * and text paragraphs tightly integrated. Prevents unnecessary page breaks by allowing
- * fine-grained packaging while never breaking an image away from its caption.
+ * Normalizes code block delimiters (e.g. fullwidth backticks or standalone backtick lines)
+ * into standard GFM triple backticks prior to block parsing.
+ */
+function normalizeFences(text: string): string {
+  if (!text) return '';
+  // Full-width backticks (often typed by Japanese IME) -> standard backticks
+  let res = text.replace(/^[ \t\u3000]*｀{3,}([^\r\n｀]*)$/gm, '```$1')
+                .replace(/^[ \t\u3000]*｀{3,}[ \t\u3000]*$/gm, '```');
+  // Standalone single backtick on its own line -> standard code fence
+  res = res.replace(/^[ \t\u3000]*[`｀][ \t\u3000]*$/gm, '```');
+  return res;
+}
+
+/**
+ * Uses Markdown-It AST block tokenization to split markdown into atomic blocks:
+ * 1. Code blocks (fenced, tilded, or 4-space indented) are NEVER broken or confused with headings
+ *    when they contain comment lines (#, //, /*, <!--).
+ * 2. Lists and paragraphs are split into fine-grained blocks to allow tight, gap-free page packing.
+ * 3. Images and their immediate figure captions/legends are kept tightly coupled.
  */
 function splitMarkdownIntoAtomicBlocks(markdown: string, noteId: number): ContentBlock[] {
   const blocks: ContentBlock[] = [];
-  const lines = markdown.split('\n');
-  let textBuffer: string[] = [];
+  const normalized = normalizeFences(markdown);
+  const rawLines = normalized.split(/\r?\n/);
 
-  const flushText = () => {
-    const trimmed = textBuffer.join('\n').trim();
-    if (trimmed) {
-      blocks.push({
-        id: `note-${noteId}-b-${blocks.length}`,
-        noteId,
-        type: 'markdown',
-        content: trimmed,
-        isImage: false,
-      });
-    }
-    textBuffer = [];
-  };
+  let tokens: any[] = [];
+  try {
+    tokens = mdParser.parse(normalized, {});
+  } catch (e) {
+    return [{
+      id: `note-${noteId}-b-0`,
+      noteId,
+      type: 'markdown',
+      content: markdown.trim(),
+      isImage: false,
+    }];
+  }
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!;
+  // Identify top-level block tokens
+  const blockRanges: { start: number; end: number; isCode?: boolean }[] = [];
+  let depth = 0;
 
-    // 1. Check if line is part of a markdown table (e.g. image matrix grid or data table)
-    if (line.trim().startsWith('|')) {
-      flushText();
-      const tableLines: string[] = [];
-      let tableHasImage = false;
-      while (i < lines.length && lines[i]!.trim().startsWith('|')) {
-        const cur = lines[i]!;
-        tableLines.push(cur);
-        if (/!\[.*?\]\(.*?\)/.test(cur) || /<img\s+[^>]*>/i.test(cur)) {
-          tableHasImage = true;
-        }
-        i++;
+  for (let i = 0; i < tokens.length; i++) {
+    const t = tokens[i];
+
+    // Atomic single-token blocks (fences, 4-space code blocks, thematic breaks)
+    if (t.type === 'fence' || t.type === 'code_block' || t.type === 'hr') {
+      if (t.map) {
+        blockRanges.push({ start: t.map[0], end: t.map[1], isCode: t.type !== 'hr' });
       }
-      i--; // adjust loop index
-
-      // If table has images, keep immediately following legend/caption line in the same block
-      if (tableHasImage) {
-        let peek = i + 1;
-        while (peek < lines.length && lines[peek]!.trim() === '') {
-          peek++;
-        }
-        if (peek < lines.length && /^\s*(\*|_|図|Fig|Photo|画像|Caption|Legend)/i.test(lines[peek]!.trim())) {
-          tableLines.push('\n' + lines[peek]!.trim());
-          i = peek;
-        }
-      }
-
-      blocks.push({
-        id: `note-${noteId}-b-${blocks.length}`,
-        noteId,
-        type: 'markdown',
-        content: tableLines.join('\n'),
-        isImage: tableHasImage,
-      });
       continue;
     }
 
-    // 2. Check if line contains markdown or HTML image
-    const hasImage = /!\[.*?\]\(.*?\)/.test(line) || /<img\s+[^>]*>/i.test(line);
-
-    if (hasImage) {
-      flushText();
-      const imageLines: string[] = [line.trim()];
-
-      // Keep immediately following caption/legend attached to this image block
-      let peek = i + 1;
-      while (peek < lines.length && lines[peek]!.trim() === '') {
-        peek++;
+    if (t.nesting === 1) {
+      // If we are entering a list, split each list_item individually for finer packing!
+      if (depth === 0 && (t.type === 'bullet_list_open' || t.type === 'ordered_list_open')) {
+        depth++;
+        continue;
       }
-      if (peek < lines.length && /^\s*(\*|_|図|Fig|Photo|画像|Caption|Legend)/i.test(lines[peek]!.trim())) {
-        imageLines.push(lines[peek]!.trim());
-        i = peek;
+      // If inside a list at depth 1, each list_item_open is an individual atomic block!
+      if (depth === 1 && t.type === 'list_item_open' && t.map) {
+        blockRanges.push({ start: t.map[0], end: t.map[1], isCode: false });
+        depth++;
+        continue;
       }
-
-      blocks.push({
-        id: `note-${noteId}-b-${blocks.length}`,
-        noteId,
-        type: 'markdown',
-        content: imageLines.join('\n\n'),
-        isImage: true,
-      });
-      continue;
-    }
-
-    // 3. Section headings (#, ##, ###) start fresh blocks for orphan prevention
-    if (/^#{1,6}\s+/.test(line.trim())) {
-      flushText();
-      textBuffer.push(line);
-      continue;
-    }
-
-    // 4. Blank line: flush paragraphs to allow granular packing on pages
-    if (line.trim() === '' && textBuffer.length > 0) {
-      flushText();
-    } else {
-      textBuffer.push(line);
+      if (depth === 0 && t.map) {
+        blockRanges.push({ start: t.map[0], end: t.map[1], isCode: false });
+      }
+      depth++;
+    } else if (t.nesting === -1) {
+      depth = Math.max(0, depth - 1);
     }
   }
 
-  flushText();
+  // Convert token ranges into ContentBlocks
+  for (let idx = 0; idx < blockRanges.length; idx++) {
+    const r = blockRanges[idx]!;
+    const sliceLines = rawLines.slice(r.start, r.end);
+    let sliceText = sliceLines.join('\n').trim();
+    if (!sliceText) continue;
+
+    // If it was an indented code block (4 spaces), format as fenced code block so it renders safely everywhere
+    if (r.isCode && !sliceText.startsWith('```') && !sliceText.startsWith('~~~')) {
+      const unindented = sliceText.replace(/^( {4}|\t)/gm, '');
+      sliceText = `\`\`\`\n${unindented}\n\`\`\``;
+    }
+
+    const hasImage = /!\[.*?\]\(.*?\)/.test(sliceText) || /<img\s+[^>]*>/i.test(sliceText);
+
+    // If block has images, attach any immediately following figure caption/legend
+    if (hasImage && idx + 1 < blockRanges.length) {
+      const nextR = blockRanges[idx + 1]!;
+      const nextText = rawLines.slice(nextR.start, nextR.end).join('\n').trim();
+      if (/^\s*(\*|_|図|Fig|Photo|画像|Caption|Legend)/i.test(nextText)) {
+        sliceText += '\n\n' + nextText;
+        idx++;
+      }
+    }
+
+    blocks.push({
+      id: `note-${noteId}-b-${blocks.length}`,
+      noteId,
+      type: 'markdown',
+      content: sliceText,
+      isImage: hasImage,
+    });
+  }
+
+  // Fallback if no blocks were produced
+  if (blocks.length === 0 && markdown.trim()) {
+    blocks.push({
+      id: `note-${noteId}-b-0`,
+      noteId,
+      type: 'markdown',
+      content: markdown.trim(),
+      isImage: false,
+    });
+  }
+
   return blocks;
 }
 
@@ -274,8 +290,8 @@ export const PrintNotesModal: React.FC<PrintNotesModalProps> = ({
       return;
     }
 
-    // Measure maximum content height for A4 (297mm - margins - footer)
-    const pageMaxHeight = heightProbeRef.current?.clientHeight || 980;
+    // Measure maximum content height for A4 (297mm - 24mm margins - 8mm footer = 265mm)
+    const pageMaxHeight = heightProbeRef.current?.clientHeight || 1000;
     const resultPages: ContentBlock[][] = [];
     let currentPage: ContentBlock[] = [];
     let currentHeight = 0;
@@ -283,12 +299,12 @@ export const PrintNotesModal: React.FC<PrintNotesModalProps> = ({
     for (let i = 0; i < allBlocks.length; i++) {
       const block = allBlocks[i]!;
       const el = document.getElementById(`measure-${block.id}`);
-      const elHeight = el ? Math.ceil(el.getBoundingClientRect().height) : 28;
+      const elHeight = el ? Math.ceil(el.getBoundingClientRect().height) : 24;
 
       const remainingSpace = pageMaxHeight - currentHeight;
 
-      // Avoid leaving an orphan header at the very bottom of a page
-      const isOrphanHeader = block.type === 'header' && (currentHeight + elHeight + 50 > pageMaxHeight);
+      // Avoid leaving an orphan header at the very bottom of a page (needs at least 25px for next content)
+      const isOrphanHeader = block.type === 'header' && (currentHeight + elHeight + 25 > pageMaxHeight);
 
       if (isOrphanHeader && currentPage.length > 0) {
         resultPages.push(currentPage);
@@ -305,26 +321,85 @@ export const PrintNotesModal: React.FC<PrintNotesModalProps> = ({
       }
 
       // Block exceeds remaining space on current page!
-      // If the block is an IMAGE or table containing images, adaptively scale it down
+      // 1. If the block is an IMAGE or table containing images, adaptively scale it down
       // so it fits into the remaining space instead of eagerly breaking to a new page
-      // and leaving a suspicious blank gap (研究不正・追記防止).
       if (block.isImage && currentPage.length > 0) {
         const isTable = block.content?.trim().startsWith('|');
-        const minViableHeight = isTable ? 100 : 65; // minimum legible height
+        const minViableHeight = isTable ? 90 : 55;
 
         if (remainingSpace >= minViableHeight) {
-          // Fit this image block directly into the remaining space!
           const fittedHeight = remainingSpace - 8;
           const fittedBlock: ContentBlock = {
             ...block,
-            fittedMaxHeight: Math.max(45, fittedHeight - 12),
+            fittedMaxHeight: Math.max(45, fittedHeight - 10),
           };
           currentPage.push(fittedBlock);
-          // Current page is now fully packed to capacity!
           resultPages.push(currentPage);
           currentPage = [];
           currentHeight = 0;
           continue;
+        }
+      }
+
+      // 2. If the block is a TEXT block or multi-line CODE block, and there is meaningful space left (>= 45px):
+      // Split the block so the top portion fits on the current page, avoiding premature empty page breaks!
+      if (!block.isImage && block.type === 'markdown' && block.content && currentPage.length > 0 && remainingSpace >= 45) {
+        const content = block.content;
+        const isFencedCode = content.startsWith('```') || content.startsWith('~~~');
+
+        if (isFencedCode) {
+          const fenceLines = content.split('\n');
+          const openFence = fenceLines[0] || '```';
+          const closeFence = openFence.startsWith('~~~') ? '~~~' : '```';
+          const innerLines = fenceLines.slice(1, fenceLines[fenceLines.length - 1]?.trim().startsWith('`') || fenceLines[fenceLines.length - 1]?.trim().startsWith('~') ? fenceLines.length - 1 : fenceLines.length);
+
+          if (innerLines.length >= 2) {
+            const ratio = Math.max(0.15, Math.min(0.85, (remainingSpace - 14) / elHeight));
+            const splitIdx = Math.max(1, Math.min(innerLines.length - 1, Math.floor(innerLines.length * ratio)));
+
+            const part1 = `${openFence}\n${innerLines.slice(0, splitIdx).join('\n')}\n${closeFence}`;
+            const part2 = `${openFence}\n${innerLines.slice(splitIdx).join('\n')}\n${closeFence}`;
+
+            currentPage.push({
+              ...block,
+              id: `${block.id}-p1`,
+              content: part1,
+            });
+            resultPages.push(currentPage);
+            currentPage = [{
+              ...block,
+              id: `${block.id}-p2`,
+              content: part2,
+            }];
+            currentHeight = Math.ceil(elHeight * (1 - ratio));
+            continue;
+          }
+        } else {
+          // Regular text block: split by lines/paragraphs
+          const lines = content.split('\n');
+          if (lines.length >= 2) {
+            const ratio = Math.max(0.15, Math.min(0.85, (remainingSpace - 8) / elHeight));
+            const splitIdx = Math.max(1, Math.min(lines.length - 1, Math.floor(lines.length * ratio)));
+
+            const part1 = lines.slice(0, splitIdx).join('\n').trim();
+            const part2 = lines.slice(splitIdx).join('\n').trim();
+
+            if (part1 && part2) {
+              currentPage.push({
+                ...block,
+                id: `${block.id}-p1`,
+                content: part1,
+              });
+              resultPages.push(currentPage);
+              currentPage = [{
+                ...block,
+                id: `${block.id}-p2`,
+                content: part2,
+              }];
+              currentHeight = Math.ceil(elHeight * (1 - ratio));
+              continue;
+            }
+          }
         }
       }
 
@@ -518,6 +593,21 @@ export const PrintNotesModal: React.FC<PrintNotesModalProps> = ({
           flex-direction: column;
         }
 
+        .a4-sheet.measure-probe {
+          width: 210mm !important;
+          height: auto !important;
+          min-height: 0 !important;
+          max-height: none !important;
+          padding: 0 14mm !important;
+          box-sizing: border-box !important;
+          margin: 0 !important;
+          border: none !important;
+          box-shadow: none !important;
+          background: transparent !important;
+          overflow: visible !important;
+          display: block !important;
+        }
+
         .a4-sheet img {
           max-width: 100% !important;
           max-height: var(--fitted-img-h, 150px) !important;
@@ -636,8 +726,35 @@ export const PrintNotesModal: React.FC<PrintNotesModalProps> = ({
         }
 
         .a4-sheet .wmde-markdown pre {
-          margin: 2px 0 !important;
-          padding: 3px 6px !important;
+          margin: 3px 0 !important;
+          padding: 5px 8px !important;
+          background-color: #f4f7f9 !important;
+          color: #0f172a !important;
+          border: 1px solid #cbd5e1 !important;
+          border-radius: 4px !important;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace !important;
+          white-space: pre-wrap !important;
+          word-break: break-word !important;
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+
+        .a4-sheet .wmde-markdown pre > code {
+          padding: 0 !important;
+          margin: 0 !important;
+          background: transparent !important;
+          border: none !important;
+          color: #0f172a !important;
+          white-space: pre-wrap !important;
+        }
+
+        .a4-sheet .wmde-markdown :not(pre) > code {
+          padding: 1px 4px !important;
+          background-color: #f1f5f9 !important;
+          color: #1e293b !important;
+          border: 1px solid #cbd5e1 !important;
+          border-radius: 3px !important;
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace !important;
         }
 
         /* GLP Lab Notebook Void-Strike Area (余白抹消線・改ざん防止) */
@@ -834,10 +951,27 @@ export const PrintNotesModal: React.FC<PrintNotesModalProps> = ({
             background-color: transparent !important;
             color: #111827 !important;
           }
-          .wmde-markdown pre, .wmde-markdown code {
-            background-color: #f1f5f9 !important;
+          .wmde-markdown pre {
+            background-color: #f4f7f9 !important;
             color: #0f172a !important;
             border: 1px solid #cbd5e1 !important;
+            border-radius: 4px !important;
+            -webkit-print-color-adjust: exact !important;
+            print-color-adjust: exact !important;
+          }
+          .wmde-markdown pre > code {
+            background: transparent !important;
+            background-color: transparent !important;
+            border: none !important;
+            color: #0f172a !important;
+            padding: 0 !important;
+            margin: 0 !important;
+          }
+          .wmde-markdown :not(pre) > code {
+            background-color: #f1f5f9 !important;
+            color: #1e293b !important;
+            border: 1px solid #cbd5e1 !important;
+            border-radius: 3px !important;
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important;
           }
@@ -847,18 +981,26 @@ export const PrintNotesModal: React.FC<PrintNotesModalProps> = ({
         }
       `}</style>
 
-      {/* Hidden measurement container */}
+      {/* Hidden measurement container with matching .a4-sheet styling */}
       <div
         ref={measureRef}
         onLoadCapture={() => setMeasureVersion(v => v + 1)}
+        className={`a4-sheet measure-probe ${fontSize === 'compact' ? 'compact' : 'normal'}`}
         style={{
           position: 'absolute',
           left: '-99999px',
           top: 0,
-          width: 'calc(210mm - 28mm)',
+          width: '210mm',
+          height: 'auto',
+          minHeight: '0',
+          maxHeight: 'none',
+          padding: '0 14mm',
+          boxSizing: 'border-box',
           visibility: 'hidden',
           pointerEvents: 'none',
           zIndex: -1,
+          overflow: 'visible',
+          display: 'block',
         }}
         aria-hidden="true"
       >
@@ -869,14 +1011,14 @@ export const PrintNotesModal: React.FC<PrintNotesModalProps> = ({
         ))}
       </div>
 
-      {/* Height probe for exact printable height: 297mm - 24mm (margins) - 12mm (footer) = 261mm */}
+      {/* Height probe for exact printable height: 297mm - 24mm (margins) - 8mm (footer) = 265mm */}
       <div
         ref={heightProbeRef}
         style={{
           position: 'absolute',
           left: '-99999px',
           top: 0,
-          height: '261mm',
+          height: '265mm',
           visibility: 'hidden',
           pointerEvents: 'none',
           zIndex: -1,

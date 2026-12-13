@@ -5,7 +5,7 @@ import {
   Target, Plus, Trash2, Edit, ChevronDown, ChevronUp, CheckCircle2,
   MinusCircle, Share2, Download, RefreshCw, Unlink, Flame, Zap, Clock,
   Lightbulb, ArrowUp, ArrowDown, Layers, ListFilter, Search,
-  ChevronRight, Tag, HelpCircle, BookOpen, ExternalLink, FileText
+  ChevronRight, Tag, HelpCircle, BookOpen, ExternalLink, FileText, GripVertical
 } from 'lucide-react';
 import { api } from '../api/client';
 import { supabasePost, supabaseDelete } from '../api/supabaseClient';
@@ -97,6 +97,7 @@ export function getDemotedTier(current: PriorityTier = 'NEXT'): PriorityTier {
 
 export default function Milestones() {
   const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.startsWith('en');
   const { addToast } = useContext(ToastContext);
 
   const [searchParams] = useSearchParams();
@@ -165,6 +166,30 @@ export default function Milestones() {
   const [shareTarget, setShareTarget] = useState<{ id: number; name: string } | null>(null);
   const [showImport, setShowImport] = useState(false);
   const [activePriorityMenu, setActivePriorityMenu] = useState<{ id: string; type: 'item' | 'subitem' } | null>(null);
+
+  // Priority Tree compact block expand & drag-and-drop state
+  const [expandedTreeKeys, setExpandedTreeKeys] = useState<Set<string>>(new Set());
+  const [draggedBlock, setDraggedBlock] = useState<{
+    type: 'item' | 'subitem';
+    id: number;
+    sourceTier: PriorityTier;
+    name: string;
+  } | null>(null);
+  const [dragOverTier, setDragOverTier] = useState<PriorityTier | null>(null);
+  const [dragOverTarget, setDragOverTarget] = useState<{
+    type: 'item' | 'subitem';
+    id: number;
+    position: 'before' | 'after';
+  } | null>(null);
+
+  const toggleTreeBlockExpand = (key: string) => {
+    setExpandedTreeKeys(prev => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
   const fetchLiteratures = async () => {
     try {
@@ -597,6 +622,119 @@ export default function Milestones() {
     return counts;
   }, [filteredData]);
 
+  // Drag & Drop reorder / priority-tier transfer handler for Priority Tree
+  const handleTreeDrop = async (
+    targetTier: PriorityTier,
+    targetBlock?: { type: 'item' | 'subitem'; id: number; position: 'before' | 'after' }
+  ) => {
+    const dragging = draggedBlock;
+    setDraggedBlock(null);
+    setDragOverTier(null);
+    setDragOverTarget(null);
+
+    if (!dragging) return;
+    if (targetBlock && targetBlock.type === dragging.type && targetBlock.id === dragging.id) {
+      return;
+    }
+
+    if (dragging.type === 'item') {
+      const targetTierItems = flattenedData.tasks
+        .filter(it => (it.priority || 'NEXT') === targetTier && it.id !== dragging.id)
+        .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0) || a.id - b.id);
+
+      let insertIdx = targetTierItems.length;
+      if (targetBlock && targetBlock.type === 'item') {
+        const foundIdx = targetTierItems.findIndex(it => it.id === targetBlock.id);
+        if (foundIdx !== -1) {
+          insertIdx = targetBlock.position === 'before' ? foundIdx : foundIdx + 1;
+        }
+      }
+
+      const draggedItemObj = flattenedData.tasks.find(it => it.id === dragging.id);
+      if (!draggedItemObj) return;
+
+      const reordered = [...targetTierItems];
+      reordered.splice(insertIdx, 0, { ...draggedItemObj, priority: targetTier });
+
+      const updates = reordered.map((it, idx) => ({
+        id: it.id,
+        priority: targetTier,
+        order_index: idx,
+      }));
+      const updateMap = new Map(updates.map(u => [u.id, u]));
+
+      // Optimistic state update
+      setMilestones(prev =>
+        prev.map(ms => ({
+          ...ms,
+          items: ms.items?.map(it => {
+            const u = updateMap.get(it.id);
+            return u ? { ...it, priority: u.priority, order_index: u.order_index } : it;
+          }),
+        }))
+      );
+
+      try {
+        await api.put('/milestones/reorder', { items: updates });
+        if (dragging.sourceTier !== targetTier) {
+          addToast('info', t('milestones.promotedTo', { name: dragging.name, tier: targetTier }));
+        }
+      } catch (e) {
+        addToast('error', t('common.errorOccurred'));
+        fetchMilestones();
+      }
+    } else {
+      const targetTierSubs = flattenedData.subtasks
+        .filter(sub => (sub.priority || 'NEXT') === targetTier && sub.id !== dragging.id)
+        .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0) || a.id - b.id);
+
+      let insertIdx = targetTierSubs.length;
+      if (targetBlock && targetBlock.type === 'subitem') {
+        const foundIdx = targetTierSubs.findIndex(sub => sub.id === targetBlock.id);
+        if (foundIdx !== -1) {
+          insertIdx = targetBlock.position === 'before' ? foundIdx : foundIdx + 1;
+        }
+      }
+
+      const draggedSubObj = flattenedData.subtasks.find(sub => sub.id === dragging.id);
+      if (!draggedSubObj) return;
+
+      const reordered = [...targetTierSubs];
+      reordered.splice(insertIdx, 0, { ...draggedSubObj, priority: targetTier });
+
+      const updates = reordered.map((sub, idx) => ({
+        id: sub.id,
+        priority: targetTier,
+        order_index: idx,
+      }));
+      const updateMap = new Map(updates.map(u => [u.id, u]));
+
+      // Optimistic state update
+      setMilestones(prev =>
+        prev.map(ms => ({
+          ...ms,
+          items: ms.items?.map(it => ({
+            ...it,
+            sub_items: it.sub_items?.map(sub => {
+              const u = updateMap.get(sub.id);
+              return u ? { ...sub, priority: u.priority, order_index: u.order_index } : sub;
+            }),
+          })),
+        }))
+      );
+
+      try {
+        await api.put('/milestones/reorder', { subitems: updates });
+        if (dragging.sourceTier !== targetTier) {
+          addToast('info', t('milestones.promotedTo', { name: dragging.name, tier: targetTier }));
+        }
+      } catch (e) {
+        addToast('error', t('common.errorOccurred'));
+        fetchMilestones();
+      }
+    }
+  };
+
   // Priority Control Component
   const renderPriorityControl = (
     currentPriority: PriorityTier = 'NEXT',
@@ -625,7 +763,11 @@ export default function Milestones() {
               ? 'opacity-20 cursor-not-allowed text-gray-500'
               : 'text-gray-400 hover:text-emerald-400 hover:bg-white/10 active:scale-95'
           }`}
-          title={isNow ? 'すでに最高優先度です' : `${t('milestones.promote')}: ${getPromotedTier(currentPriority)} へ`}
+          title={
+            isNow
+              ? (isEn ? 'Already at highest priority' : 'すでに最高優先度です')
+              : (isEn ? `${t('milestones.promote')}: move to ${getPromotedTier(currentPriority)}` : `${t('milestones.promote')}: ${getPromotedTier(currentPriority)} へ`)
+          }
         >
           <ArrowUp size={13} strokeWidth={2.5} />
         </button>
@@ -662,7 +804,11 @@ export default function Milestones() {
               ? 'opacity-20 cursor-not-allowed text-gray-500'
               : 'text-gray-400 hover:text-rose-400 hover:bg-white/10 active:scale-95'
           }`}
-          title={isIdeas ? 'すでに最低優先度です' : `${t('milestones.demote')}: ${getDemotedTier(currentPriority)} へ`}
+          title={
+            isIdeas
+              ? (isEn ? 'Already at lowest priority' : 'すでに最低優先度です')
+              : (isEn ? `${t('milestones.demote')}: move to ${getDemotedTier(currentPriority)}` : `${t('milestones.demote')}: ${getDemotedTier(currentPriority)} へ`)
+          }
         >
           <ArrowDown size={13} strokeWidth={2.5} />
         </button>
@@ -723,13 +869,13 @@ export default function Milestones() {
     const isBodyRead = Boolean(item.literature_read_body);
     const isAbstractRead = Boolean(item.literature_read_abstract);
 
-    let statusText = t('milestones.unread', '未読');
+    let statusText = t('milestones.unread', isEn ? 'Unread' : '未読');
     let statusClass = 'bg-gray-500/15 text-gray-400 border-white/10';
     if (isBodyRead) {
-      statusText = t('milestones.readBody', '本文読了');
+      statusText = t('milestones.readBody', isEn ? 'Read Body' : '本文読了');
       statusClass = 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30';
     } else if (isAbstractRead) {
-      statusText = t('milestones.readAbstract', '要旨読了');
+      statusText = t('milestones.readAbstract', isEn ? 'Read Abstract' : '要旨読了');
       statusClass = 'bg-amber-500/20 text-amber-300 border-amber-500/30';
     }
 
@@ -752,7 +898,7 @@ export default function Milestones() {
           <span className="truncate max-w-[130px] sm:max-w-[200px]">
             {item.literature_journal
               ? `${item.literature_journal}${item.literature_year ? ` (${item.literature_year})` : ''}`
-              : (item.literature_title || t('milestones.linkedLiterature', '文献'))}
+              : (item.literature_title || t('milestones.linkedLiterature', isEn ? 'Literature' : '文献'))}
           </span>
         </span>
 
@@ -767,7 +913,7 @@ export default function Milestones() {
           target="_blank"
           rel="noopener noreferrer"
           className="text-indigo-400 hover:text-indigo-200 p-0.5 rounded hover:bg-white/10 transition-colors inline-flex items-center"
-          title={t('milestones.viewInLiterature', '文献管理で表示')}
+          title={t('milestones.viewInLiterature', isEn ? 'View in Literature' : '文献管理で表示')}
         >
           <ExternalLink size={11} />
         </a>
@@ -779,7 +925,7 @@ export default function Milestones() {
             target="_blank"
             rel="noopener noreferrer"
             className="text-rose-400 hover:text-rose-200 flex items-center gap-0.5 text-[9px] px-1 py-0.2 rounded bg-rose-500/15 border border-rose-500/30 transition-colors"
-            title={t('milestones.pdfAvailable', 'PDFを開く')}
+            title={t('milestones.pdfAvailable', isEn ? 'Open PDF' : 'PDFを開く')}
           >
             <FileText size={10} />
             <span>PDF</span>
@@ -1000,17 +1146,39 @@ export default function Milestones() {
               {PRIORITY_ORDER.map(tier => {
                 const cfg = PRIORITY_CONFIG[tier];
                 const TierIcon = cfg.icon;
-                const tierTasks = filteredData.tasks.filter(t => (t.priority || 'NEXT') === tier);
-                const tierSubtasks = filteredData.subtasks.filter(s => (s.priority || 'NEXT') === tier && s.parent_item_priority !== tier);
+                const tierTasks = filteredData.tasks
+                  .filter(t => (t.priority || 'NEXT') === tier)
+                  .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0) || a.id - b.id);
+                const tierSubtasks = filteredData.subtasks
+                  .filter(s => (s.priority || 'NEXT') === tier && s.parent_item_priority !== tier)
+                  .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0) || a.id - b.id);
                 const totalInTier = tierTasks.length + tierSubtasks.length;
+                const isColumnDragOver = dragOverTier === tier && draggedBlock !== null;
 
                 return (
                   <div
                     key={tier}
-                    className="flex flex-col rounded-xl border transition-all shadow-md overflow-hidden bg-[#111827]/70 backdrop-blur-md"
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      e.dataTransfer.dropEffect = 'move';
+                      if (dragOverTier !== tier) setDragOverTier(tier);
+                    }}
+                    onDragLeave={(e) => {
+                      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                        setDragOverTier(prev => (prev === tier ? null : prev));
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      handleTreeDrop(tier);
+                    }}
+                    className={`flex flex-col rounded-xl border transition-all shadow-md overflow-hidden bg-[#111827]/70 backdrop-blur-md ${
+                      isColumnDragOver ? 'ring-2 scale-[1.01]' : ''
+                    }`}
                     style={{
-                      borderColor: cfg.borderColor,
-                      borderTop: `4px solid ${cfg.accent}`
+                      borderColor: isColumnDragOver ? cfg.accent : cfg.borderColor,
+                      borderTop: `4px solid ${cfg.accent}`,
+                      boxShadow: isColumnDragOver ? `0 0 0 2px ${cfg.accent}55` : undefined,
                     }}
                   >
                     {/* Tier Column Header */}
@@ -1049,7 +1217,7 @@ export default function Milestones() {
                             setShowLiteratureModal(true);
                           }}
                           className="p-1 rounded-md bg-white/10 hover:bg-indigo-500/20 text-indigo-300 transition-colors"
-                          title={`${tier} に文献読了タスクを追加`}
+                          title={isEn ? `Add literature reading task to ${tier}` : `${tier} に文献読了タスクを追加`}
                         >
                           <BookOpen size={14} />
                         </button>
@@ -1071,330 +1239,594 @@ export default function Milestones() {
                             setShowItemModal(true);
                           }}
                           className="p-1 rounded-md bg-white/10 hover:bg-white/20 text-gray-200 transition-colors"
-                          title={`${tier} にタスクを追加`}
+                          title={isEn ? `Add task to ${tier}` : `${tier} にタスクを追加`}
                         >
                           <Plus size={15} />
                         </button>
                       </div>
                     </div>
 
-                    {/* Column Body: Tasks List */}
-                    <div className="p-3 space-y-3 min-h-[260px] max-h-[calc(100vh-280px)] overflow-y-auto custom-scrollbar">
+                    {/* Column Body: Compact Draggable Task Blocks (title only; click to reveal details) */}
+                    <div className="p-2.5 space-y-2 min-h-[260px] max-h-[calc(100vh-280px)] overflow-y-auto custom-scrollbar">
                       {totalInTier === 0 ? (
-                        <div className="py-10 text-center border-2 border-dashed border-white/5 rounded-lg">
+                        <div
+                          className={`py-10 text-center border-2 border-dashed rounded-lg transition-colors ${
+                            isColumnDragOver ? 'bg-white/[0.06]' : 'border-white/5'
+                          }`}
+                          style={isColumnDragOver ? { borderColor: cfg.accent } : undefined}
+                        >
                           <TierIcon size={24} className="mx-auto mb-2 opacity-30" style={{ color: cfg.color }} />
-                          <p className="text-xs text-gray-400 mb-2">{t('milestones.emptyTier')}</p>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingItem(null);
-                              setItemForm({
-                                name: '',
-                                data_type: 'qualitative',
-                                target_count: 3,
-                                current_count: 0,
-                                unit: '',
-                                priority: tier,
-                                milestone_id: 'standalone'
-                              });
-                              setShowItemModal(true);
-                            }}
-                            className="btn btn-secondary btn-sm text-[11px] py-1 px-2.5 mx-auto"
-                          >
-                            <Plus size={12} /> {t('common.add')}
-                          </button>
+                          <p className="text-xs text-gray-400 mb-2">
+                            {isColumnDragOver
+                              ? (isEn ? `Drop here to move to ${cfg.label}` : `ここにドロップして ${cfg.label} へ移動`)
+                              : t('milestones.emptyTier')}
+                          </p>
+                          {!isColumnDragOver && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setEditingItem(null);
+                                setItemForm({
+                                  name: '',
+                                  data_type: 'qualitative',
+                                  target_count: 3,
+                                  current_count: 0,
+                                  unit: '',
+                                  priority: tier,
+                                  milestone_id: 'standalone'
+                                });
+                                setShowItemModal(true);
+                              }}
+                              className="btn btn-secondary btn-sm text-[11px] py-1 px-2.5 mx-auto"
+                            >
+                              <Plus size={12} /> {t('common.add')}
+                            </button>
+                          )}
                         </div>
                       ) : (
                         <>
                           {/* Direct Tasks belonging to this tier */}
-                          {tierTasks.map(item => (
-                            <div
-                              key={`tree-item-${item.id}`}
-                              className={`p-3 rounded-lg border bg-white/[0.03] transition-all hover:bg-white/[0.06] flex flex-col gap-2.5 ${
-                                item.is_completed ? 'opacity-60 border-white/5' : 'border-white/10'
-                              }`}
-                            >
-                              {/* Task Header: Checkbox + Title + Stepper */}
-                              <div className="flex items-start gap-2.5">
-                                {item.data_type === 'qualitative' || item.data_type === 'task' ? (
-                                  <button
-                                    type="button"
-                                    className="checklist-check mt-0.5"
-                                    onClick={() => toggleItemComplete(item)}
-                                    style={{ width: 18, height: 18, borderRadius: 4 }}
-                                  >
-                                    {item.is_completed && <CheckCircle2 size={12} style={{ color: 'white' }} />}
-                                  </button>
-                                ) : (
-                                  <div className="flex items-center gap-1 mt-0.5">
-                                    <button
-                                      type="button"
-                                      className="btn btn-ghost btn-icon btn-sm p-0.5 text-gray-400 hover:text-white"
-                                      onClick={() => updateItemCount(item, Math.max(0, item.current_count - 1))}
-                                      disabled={item.current_count <= 0}
-                                    >
-                                      <MinusCircle size={14} />
-                                    </button>
-                                    <span className="text-xs font-bold font-mono">
-                                      {item.current_count}/{item.target_count}
-                                    </span>
-                                    <button
-                                      type="button"
-                                      className="btn btn-ghost btn-icon btn-sm p-0.5 text-gray-400 hover:text-white"
-                                      onClick={() => updateItemCount(item, item.current_count + 1)}
-                                    >
-                                      <Plus size={14} />
-                                    </button>
-                                  </div>
+                          {tierTasks.map(item => {
+                            const blockKey = `item-${item.id}`;
+                            const isExpanded = expandedTreeKeys.has(blockKey);
+                            const isDraggingThis = draggedBlock?.type === 'item' && draggedBlock.id === item.id;
+                            const isTargetBefore =
+                              dragOverTarget?.type === 'item' &&
+                              dragOverTarget.id === item.id &&
+                              dragOverTarget.position === 'before' &&
+                              !isDraggingThis;
+                            const isTargetAfter =
+                              dragOverTarget?.type === 'item' &&
+                              dragOverTarget.id === item.id &&
+                              dragOverTarget.position === 'after' &&
+                              !isDraggingThis;
+
+                            return (
+                              <div
+                                key={`tree-item-${item.id}`}
+                                draggable
+                                onDragStart={(e) => {
+                                  e.dataTransfer.effectAllowed = 'move';
+                                  e.dataTransfer.setData('text/plain', `item:${item.id}`);
+                                  setDraggedBlock({
+                                    type: 'item',
+                                    id: item.id,
+                                    sourceTier: tier,
+                                    name: item.name,
+                                  });
+                                }}
+                                onDragOver={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  e.dataTransfer.dropEffect = 'move';
+                                  if (dragOverTier !== tier) setDragOverTier(tier);
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  const pos: 'before' | 'after' =
+                                    e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                                  setDragOverTarget(prev =>
+                                    prev &&
+                                    prev.type === 'item' &&
+                                    prev.id === item.id &&
+                                    prev.position === pos
+                                      ? prev
+                                      : { type: 'item', id: item.id, position: pos }
+                                  );
+                                }}
+                                onDrop={(e) => {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  const rect = e.currentTarget.getBoundingClientRect();
+                                  const pos: 'before' | 'after' =
+                                    e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                                  handleTreeDrop(tier, { type: 'item', id: item.id, position: pos });
+                                }}
+                                onDragEnd={() => {
+                                  setDraggedBlock(null);
+                                  setDragOverTier(null);
+                                  setDragOverTarget(null);
+                                }}
+                                className={`relative rounded-lg border transition-all ${
+                                  isDraggingThis
+                                    ? 'opacity-40 scale-[0.98] border-dashed'
+                                    : isExpanded
+                                    ? 'bg-white/[0.06] border-white/20 shadow-md'
+                                    : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/10 hover:border-white/20'
+                                } ${item.is_completed && !isExpanded ? 'opacity-60' : ''}`}
+                              >
+                                {/* Drop insertion indicator line */}
+                                {isTargetBefore && (
+                                  <div
+                                    className="absolute -top-1.5 left-1 right-1 h-0.5 rounded-full pointer-events-none z-10"
+                                    style={{ backgroundColor: cfg.accent }}
+                                  />
+                                )}
+                                {isTargetAfter && (
+                                  <div
+                                    className="absolute -bottom-1.5 left-1 right-1 h-0.5 rounded-full pointer-events-none z-10"
+                                    style={{ backgroundColor: cfg.accent }}
+                                  />
                                 )}
 
-                                <div className="flex-1 min-w-0">
-                                  <div className="flex items-center gap-1.5 flex-wrap">
-                                    <span
-                                      className={`text-xs font-semibold leading-snug break-words ${
-                                        item.is_completed ? 'line-through text-gray-400' : 'text-gray-100'
-                                      }`}
-                                    >
-                                      {item.name}
-                                    </span>
-                                  </div>
+                                {/* Compact Block Header: Title Only (+ subtle drag grip & expand chevron) */}
+                                <div
+                                  role="button"
+                                  tabIndex={0}
+                                  onClick={() => toggleTreeBlockExpand(blockKey)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter' || e.key === ' ') {
+                                      e.preventDefault();
+                                      toggleTreeBlockExpand(blockKey);
+                                    }
+                                  }}
+                                  className="px-2.5 py-2 flex items-center gap-2 cursor-grab active:cursor-grabbing select-none"
+                                  title={isEn ? 'Click to view details / Drag to reorder or change priority' : 'クリックで詳細を表示 / ドラッグで優先度を入れ替え'}
+                                >
+                                  <GripVertical
+                                    size={13}
+                                    className="text-gray-500 flex-shrink-0 opacity-60 hover:opacity-100"
+                                  />
+                                  <span
+                                    className={`flex-1 min-w-0 text-xs font-medium leading-snug break-words ${
+                                      item.is_completed ? 'line-through text-gray-400' : 'text-gray-100'
+                                    }`}
+                                  >
+                                    {item.name}
+                                  </span>
+                                  {isExpanded ? (
+                                    <ChevronDown size={13} className="text-gray-400 flex-shrink-0" />
+                                  ) : (
+                                    <ChevronRight size={13} className="text-gray-500 flex-shrink-0" />
+                                  )}
+                                </div>
 
-                                  {/* Milestone attribution badge */}
-                                  <div className="flex items-center gap-1.5 mt-1 flex-wrap">
-                                    <span
-                                      className={`text-[10px] px-1.5 py-0.2 rounded font-medium ${
-                                        item.milestone_is_standalone
-                                          ? 'bg-purple-500/15 text-purple-300 border border-purple-500/30'
-                                          : 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
-                                      }`}
-                                      title={item.milestone_name}
-                                    >
-                                      {item.milestone_is_standalone ? '📌 ' : '🎯 '}
-                                      {item.milestone_name}
-                                    </span>
+                                {/* Expanded Details Panel (shown only when clicked) */}
+                                {isExpanded && (
+                                  <div
+                                    className="px-3 pb-3 pt-2 border-t border-white/10 space-y-2.5 cursor-default"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    {/* Completion / Quantitative Counter + Attribution */}
+                                    <div className="flex items-start justify-between gap-2 flex-wrap">
+                                      <div className="flex items-center gap-2">
+                                        {item.data_type === 'qualitative' || item.data_type === 'task' ? (
+                                          <button
+                                            type="button"
+                                            className="flex items-center gap-1.5 text-xs text-gray-300 hover:text-white"
+                                            onClick={() => toggleItemComplete(item)}
+                                          >
+                                            <span
+                                              className="checklist-check"
+                                              style={{ width: 17, height: 17, borderRadius: 4 }}
+                                            >
+                                              {item.is_completed && <CheckCircle2 size={11} style={{ color: 'white' }} />}
+                                            </span>
+                                            <span>{item.is_completed ? (isEn ? 'Completed' : '完了済み') : (isEn ? 'Incomplete' : '未完了')}</span>
+                                          </button>
+                                        ) : (
+                                          <div className="flex items-center gap-1">
+                                            <button
+                                              type="button"
+                                              className="btn btn-ghost btn-icon btn-sm p-0.5 text-gray-400 hover:text-white"
+                                              onClick={() => updateItemCount(item, Math.max(0, item.current_count - 1))}
+                                              disabled={item.current_count <= 0}
+                                            >
+                                              <MinusCircle size={14} />
+                                            </button>
+                                            <span className="text-xs font-bold font-mono">
+                                              {item.current_count}/{item.target_count}
+                                              {item.unit ? ` ${item.unit}` : ''}
+                                            </span>
+                                            <button
+                                              type="button"
+                                              className="btn btn-ghost btn-icon btn-sm p-0.5 text-gray-400 hover:text-white"
+                                              onClick={() => updateItemCount(item, item.current_count + 1)}
+                                            >
+                                              <Plus size={14} />
+                                            </button>
+                                          </div>
+                                        )}
+                                      </div>
 
-                                    {item.data_type === 'quantitative' && item.unit && (
-                                      <span className="text-[10px] text-gray-400 font-mono">
-                                        ({item.unit})
+                                      <span
+                                        className={`text-[10px] px-1.5 py-0.5 rounded font-medium ${
+                                          item.milestone_is_standalone
+                                            ? 'bg-purple-500/15 text-purple-300 border border-purple-500/30'
+                                            : 'bg-indigo-500/15 text-indigo-300 border border-indigo-500/30'
+                                        }`}
+                                        title={item.milestone_name}
+                                      >
+                                        {item.milestone_is_standalone ? '📌 ' : '🎯 '}
+                                        {item.milestone_is_standalone && isEn && item.milestone_name === '独立タスク'
+                                          ? t('milestones.standaloneTasks', 'Standalone Tasks')
+                                          : item.milestone_name}
                                       </span>
+                                    </div>
+
+                                    {/* Quantitative progress bar */}
+                                    {item.data_type === 'quantitative' && (
+                                      <div className="progress-bar h-1.5 bg-white/10 rounded-full overflow-hidden">
+                                        <div
+                                          className="progress-bar-fill h-full transition-all"
+                                          style={{
+                                            width: `${Math.min(100, (item.current_count / item.target_count) * 100)}%`,
+                                            backgroundColor: cfg.color
+                                          }}
+                                        />
+                                      </div>
+                                    )}
+
+                                    {/* Literature details badge */}
+                                    {renderLiteratureBadge(item)}
+
+                                    {/* Task Footer: Priority Control & Actions */}
+                                    <div className="flex items-center justify-between pt-2 border-t border-white/10">
+                                      {renderPriorityControl(
+                                        item.priority || 'NEXT',
+                                        item.name,
+                                        () => handleItemPriorityChange(item.id, getPromotedTier(item.priority), item.name),
+                                        () => handleItemPriorityChange(item.id, getDemotedTier(item.priority), item.name),
+                                        (newTier) => handleItemPriorityChange(item.id, newTier, item.name),
+                                        `tree-item-${item.id}`,
+                                        'item'
+                                      )}
+
+                                      <div className="flex items-center gap-1">
+                                        <button
+                                          type="button"
+                                          className="p-1 rounded text-gray-400 hover:text-indigo-300 hover:bg-white/10"
+                                          onClick={() => {
+                                            setCurrentParentItemId(item.id);
+                                            setEditingSubItem(null);
+                                            setSubItemForm({
+                                              name: '',
+                                              data_type: 'qualitative',
+                                              target_count: 1,
+                                              current_count: 0,
+                                              unit: '',
+                                              priority: item.priority || 'NEXT',
+                                              literature_id: null,
+                                              literature_title: ''
+                                            });
+                                            setShowSubItemModal(true);
+                                          }}
+                                          title={t('milestones.addSubItem')}
+                                        >
+                                          <Plus size={13} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="p-1 rounded text-gray-400 hover:text-white hover:bg-white/10"
+                                          onClick={() => {
+                                            setEditingItem(item);
+                                            setItemForm({
+                                              name: item.name,
+                                              data_type: item.data_type,
+                                              target_count: item.target_count || 1,
+                                              current_count: item.current_count || 0,
+                                              unit: item.unit || '',
+                                              priority: item.priority || 'NEXT',
+                                              milestone_id: item.milestone_is_standalone ? 'standalone' : item.milestone_id,
+                                              literature_id: item.literature_id || null,
+                                              literature_title: item.literature_title || ''
+                                            });
+                                            setShowItemModal(true);
+                                          }}
+                                          title={t('common.edit')}
+                                        >
+                                          <Edit size={13} />
+                                        </button>
+                                        <button
+                                          type="button"
+                                          className="p-1 rounded text-gray-400 hover:text-rose-400 hover:bg-white/10"
+                                          onClick={async () => {
+                                            if (window.confirm(t('common.confirmDelete'))) {
+                                              await api.delete(`/milestones/items/${item.id}`);
+                                              fetchMilestones();
+                                            }
+                                          }}
+                                          title={t('common.delete')}
+                                        >
+                                          <Trash2 size={13} />
+                                        </button>
+                                      </div>
+                                    </div>
+
+                                    {/* Nested Subtasks inside Expanded Detail */}
+                                    {item.sub_items && item.sub_items.length > 0 && (
+                                      <div className="pt-1 space-y-1.5">
+                                        <div className="text-[10px] font-semibold text-gray-400">
+                                          {isEn ? `Subtasks (${item.sub_items.length})` : `サブタスク (${item.sub_items.length})`}
+                                        </div>
+                                        {item.sub_items.map(sub => {
+                                          const subPriority = (sub.priority || 'NEXT') as PriorityTier;
+                                          return (
+                                            <div
+                                              key={`sub-${sub.id}`}
+                                              className={`p-1.5 rounded border border-white/10 bg-black/25 flex flex-col gap-1 text-[11px] ${
+                                                sub.is_completed ? 'opacity-55' : ''
+                                              }`}
+                                            >
+                                              <div className="flex items-center justify-between gap-1">
+                                                <div className="flex items-center gap-1.5 min-w-0 flex-1">
+                                                  <button
+                                                    type="button"
+                                                    className="checklist-check flex-shrink-0"
+                                                    onClick={() => toggleSubItemComplete(sub)}
+                                                    style={{ width: 14, height: 14, borderRadius: 3 }}
+                                                  >
+                                                    {sub.is_completed && <CheckCircle2 size={9} style={{ color: 'white' }} />}
+                                                  </button>
+                                                  <span className={`truncate ${sub.is_completed ? 'line-through text-gray-400' : 'text-gray-200'}`}>
+                                                    {sub.name}
+                                                  </span>
+                                                </div>
+
+                                                <div className="flex items-center gap-1 flex-shrink-0">
+                                                  {renderPriorityControl(
+                                                    subPriority,
+                                                    sub.name,
+                                                    () => handleSubItemPriorityChange(sub.id, getPromotedTier(subPriority), sub.name),
+                                                    () => handleSubItemPriorityChange(sub.id, getDemotedTier(subPriority), sub.name),
+                                                    (newTier) => handleSubItemPriorityChange(sub.id, newTier, sub.name),
+                                                    `tree-sub-${sub.id}`,
+                                                    'subitem'
+                                                  )}
+
+                                                  <button
+                                                    type="button"
+                                                    className="p-0.5 rounded text-gray-400 hover:text-white"
+                                                    onClick={() => {
+                                                      setEditingSubItem(sub);
+                                                      setSubItemForm({
+                                                        name: sub.name,
+                                                        data_type: sub.data_type,
+                                                        target_count: sub.target_count || 1,
+                                                        current_count: sub.current_count || 0,
+                                                        unit: sub.unit || '',
+                                                        priority: subPriority,
+                                                        literature_id: sub.literature_id || null,
+                                                        literature_title: sub.literature_title || ''
+                                                      });
+                                                      setCurrentParentItemId(item.id);
+                                                      setShowSubItemModal(true);
+                                                    }}
+                                                  >
+                                                    <Edit size={11} />
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    className="p-0.5 rounded text-gray-400 hover:text-rose-400"
+                                                    onClick={() => deleteSubItem(sub.id)}
+                                                  >
+                                                    <Trash2 size={11} />
+                                                  </button>
+                                                </div>
+                                              </div>
+                                              {renderLiteratureBadge(sub)}
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
                                     )}
                                   </div>
-
-                                  {/* Literature details badge */}
-                                  {renderLiteratureBadge(item)}
-                                </div>
-                              </div>
-
-                              {/* Quantitative progress bar */}
-                              {item.data_type === 'quantitative' && (
-                                <div className="progress-bar h-1 bg-white/10 rounded-full overflow-hidden">
-                                  <div
-                                    className="progress-bar-fill h-full transition-all"
-                                    style={{
-                                      width: `${Math.min(100, (item.current_count / item.target_count) * 100)}%`,
-                                      backgroundColor: cfg.color
-                                    }}
-                                  />
-                                </div>
-                              )}
-
-                              {/* Task Footer: Priority Control & Actions */}
-                              <div className="flex items-center justify-between pt-1 border-t border-white/5">
-                                {renderPriorityControl(
-                                  item.priority || 'NEXT',
-                                  item.name,
-                                  () => handleItemPriorityChange(item.id, getPromotedTier(item.priority), item.name),
-                                  () => handleItemPriorityChange(item.id, getDemotedTier(item.priority), item.name),
-                                  (newTier) => handleItemPriorityChange(item.id, newTier, item.name),
-                                  `tree-item-${item.id}`,
-                                  'item'
                                 )}
-
-                                <div className="flex items-center gap-1">
-                                  <button
-                                    type="button"
-                                    className="p-1 rounded text-gray-400 hover:text-indigo-300 hover:bg-white/10"
-                                    onClick={() => {
-                                      setCurrentParentItemId(item.id);
-                                      setEditingSubItem(null);
-                                      setSubItemForm({
-                                        name: '',
-                                        data_type: 'qualitative',
-                                        target_count: 1,
-                                        current_count: 0,
-                                        unit: '',
-                                        priority: item.priority || 'NEXT',
-                                        literature_id: null,
-                                        literature_title: ''
-                                      });
-                                      setShowSubItemModal(true);
-                                    }}
-                                    title={t('milestones.addSubItem')}
-                                  >
-                                    <Plus size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="p-1 rounded text-gray-400 hover:text-white hover:bg-white/10"
-                                    onClick={() => {
-                                      setEditingItem(item);
-                                      setItemForm({
-                                        name: item.name,
-                                        data_type: item.data_type,
-                                        target_count: item.target_count || 1,
-                                        current_count: item.current_count || 0,
-                                        unit: item.unit || '',
-                                        priority: item.priority || 'NEXT',
-                                        milestone_id: item.milestone_is_standalone ? 'standalone' : item.milestone_id,
-                                        literature_id: item.literature_id || null,
-                                        literature_title: item.literature_title || ''
-                                      });
-                                      setShowItemModal(true);
-                                    }}
-                                    title={t('common.edit')}
-                                  >
-                                    <Edit size={13} />
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="p-1 rounded text-gray-400 hover:text-rose-400 hover:bg-white/10"
-                                    onClick={async () => {
-                                      if (window.confirm(t('common.confirmDelete'))) {
-                                        await api.delete(`/milestones/items/${item.id}`);
-                                        fetchMilestones();
-                                      }
-                                    }}
-                                    title={t('common.delete')}
-                                  >
-                                    <Trash2 size={13} />
-                                  </button>
-                                </div>
                               </div>
+                            );
+                          })}
 
-                              {/* Nested Subtasks inside Task card */}
-                              {item.sub_items && item.sub_items.length > 0 && (
-                                <div className="mt-1 pl-2.5 border-l-2 border-white/10 space-y-1.5">
-                                  {item.sub_items.map(sub => {
-                                    const subPriority = (sub.priority || 'NEXT') as PriorityTier;
-                                    const subCfg = PRIORITY_CONFIG[subPriority];
-                                    return (
-                                      <div
-                                        key={`sub-${sub.id}`}
-                                        className={`p-1.5 rounded bg-black/25 flex flex-col gap-1 text-[11px] ${
-                                          sub.is_completed ? 'opacity-50' : ''
-                                        }`}
-                                      >
-                                        <div className="flex items-center justify-between gap-1">
-                                          <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                                          <button
-                                            type="button"
-                                            className="checklist-check flex-shrink-0"
-                                            onClick={() => toggleSubItemComplete(sub)}
-                                            style={{ width: 14, height: 14, borderRadius: 3 }}
-                                          >
-                                            {sub.is_completed && <CheckCircle2 size={9} style={{ color: 'white' }} />}
-                                          </button>
-                                          <span className={`truncate ${sub.is_completed ? 'line-through text-gray-400' : 'text-gray-200'}`}>
-                                            {sub.name}
-                                          </span>
-                                        </div>
-
-                                        <div className="flex items-center gap-1 flex-shrink-0">
-                                          {renderPriorityControl(
-                                            subPriority,
-                                            sub.name,
-                                            () => handleSubItemPriorityChange(sub.id, getPromotedTier(subPriority), sub.name),
-                                            () => handleSubItemPriorityChange(sub.id, getDemotedTier(subPriority), sub.name),
-                                            (newTier) => handleSubItemPriorityChange(sub.id, newTier, sub.name),
-                                            `tree-sub-${sub.id}`,
-                                            'subitem'
-                                          )}
-
-                                          <button
-                                            type="button"
-                                            className="p-0.5 rounded text-gray-400 hover:text-white"
-                                            onClick={() => {
-                                              setEditingSubItem(sub);
-                                              setSubItemForm({
-                                                name: sub.name,
-                                                data_type: sub.data_type,
-                                                target_count: sub.target_count || 1,
-                                                current_count: sub.current_count || 0,
-                                                unit: sub.unit || '',
-                                                priority: subPriority,
-                                                literature_id: sub.literature_id || null,
-                                                literature_title: sub.literature_title || ''
-                                              });
-                                              setCurrentParentItemId(item.id);
-                                              setShowSubItemModal(true);
-                                            }}
-                                          >
-                                            <Edit size={11} />
-                                          </button>
-                                          <button
-                                            type="button"
-                                            className="p-0.5 rounded text-gray-400 hover:text-rose-400"
-                                            onClick={() => deleteSubItem(sub.id)}
-                                          >
-                                            <Trash2 size={11} />
-                                          </button>
-                                        </div>
-                                      </div>
-                                      {renderLiteratureBadge(sub)}
-                                    </div>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
-                          ))}
-
-                          {/* Subtasks whose parent is in another tier */}
+                          {/* Subtasks whose parent is in another tier (also compact draggable title blocks) */}
                           {tierSubtasks.length > 0 && (
-                            <div className="mt-4 pt-3 border-t border-white/10 space-y-2">
+                            <div className="mt-3 pt-2.5 border-t border-white/10 space-y-2">
                               <div className="text-[10px] font-semibold text-gray-400 flex items-center gap-1 uppercase tracking-wider">
                                 <Zap size={11} className="text-amber-400" />
                                 <span>{t('milestones.treeSubtasksFromOtherTier')}</span>
                               </div>
-                              {tierSubtasks.map(sub => (
-                                <div
-                                  key={`detached-sub-${sub.id}`}
-                                  className="p-2 rounded-lg border border-amber-500/20 bg-amber-500/5 flex flex-col gap-1.5"
-                                >
-                                  <div className="flex items-center justify-between gap-2">
-                                    <div className="flex items-center gap-2 min-w-0">
-                                      <button
-                                        type="button"
-                                        className="checklist-check flex-shrink-0"
-                                        onClick={() => toggleSubItemComplete(sub)}
-                                        style={{ width: 16, height: 16, borderRadius: 3 }}
+                              {tierSubtasks.map(sub => {
+                                const subKey = `sub-${sub.id}`;
+                                const isSubExpanded = expandedTreeKeys.has(subKey);
+                                const isDraggingSub = draggedBlock?.type === 'subitem' && draggedBlock.id === sub.id;
+                                const isSubTargetBefore =
+                                  dragOverTarget?.type === 'subitem' &&
+                                  dragOverTarget.id === sub.id &&
+                                  dragOverTarget.position === 'before' &&
+                                  !isDraggingSub;
+                                const isSubTargetAfter =
+                                  dragOverTarget?.type === 'subitem' &&
+                                  dragOverTarget.id === sub.id &&
+                                  dragOverTarget.position === 'after' &&
+                                  !isDraggingSub;
+
+                                return (
+                                  <div
+                                    key={`detached-sub-${sub.id}`}
+                                    draggable
+                                    onDragStart={(e) => {
+                                      e.dataTransfer.effectAllowed = 'move';
+                                      e.dataTransfer.setData('text/plain', `subitem:${sub.id}`);
+                                      setDraggedBlock({
+                                        type: 'subitem',
+                                        id: sub.id,
+                                        sourceTier: tier,
+                                        name: sub.name,
+                                      });
+                                    }}
+                                    onDragOver={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      e.dataTransfer.dropEffect = 'move';
+                                      if (dragOverTier !== tier) setDragOverTier(tier);
+                                      const rect = e.currentTarget.getBoundingClientRect();
+                                      const pos: 'before' | 'after' =
+                                        e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                                      setDragOverTarget(prev =>
+                                        prev &&
+                                        prev.type === 'subitem' &&
+                                        prev.id === sub.id &&
+                                        prev.position === pos
+                                          ? prev
+                                          : { type: 'subitem', id: sub.id, position: pos }
+                                      );
+                                    }}
+                                    onDrop={(e) => {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      const rect = e.currentTarget.getBoundingClientRect();
+                                      const pos: 'before' | 'after' =
+                                        e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                                      handleTreeDrop(tier, { type: 'subitem', id: sub.id, position: pos });
+                                    }}
+                                    onDragEnd={() => {
+                                      setDraggedBlock(null);
+                                      setDragOverTier(null);
+                                      setDragOverTarget(null);
+                                    }}
+                                    className={`relative rounded-lg border transition-all ${
+                                      isDraggingSub
+                                        ? 'opacity-40 scale-[0.98] border-dashed border-amber-400/40'
+                                        : isSubExpanded
+                                        ? 'border-amber-500/35 bg-amber-500/10'
+                                        : 'border-amber-500/20 bg-amber-500/5 hover:bg-amber-500/10'
+                                    } ${sub.is_completed && !isSubExpanded ? 'opacity-60' : ''}`}
+                                  >
+                                    {isSubTargetBefore && (
+                                      <div
+                                        className="absolute -top-1.5 left-1 right-1 h-0.5 rounded-full pointer-events-none z-10"
+                                        style={{ backgroundColor: cfg.accent }}
+                                      />
+                                    )}
+                                    {isSubTargetAfter && (
+                                      <div
+                                        className="absolute -bottom-1.5 left-1 right-1 h-0.5 rounded-full pointer-events-none z-10"
+                                        style={{ backgroundColor: cfg.accent }}
+                                      />
+                                    )}
+
+                                    <div
+                                      role="button"
+                                      tabIndex={0}
+                                      onClick={() => toggleTreeBlockExpand(subKey)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter' || e.key === ' ') {
+                                          e.preventDefault();
+                                          toggleTreeBlockExpand(subKey);
+                                        }
+                                      }}
+                                      className="px-2.5 py-2 flex items-center gap-2 cursor-grab active:cursor-grabbing select-none"
+                                      title={isEn ? 'Click to view details / Drag to reorder or change priority' : 'クリックで詳細を表示 / ドラッグで優先度を入れ替え'}
+                                    >
+                                      <GripVertical
+                                        size={13}
+                                        className="text-amber-400/70 flex-shrink-0"
+                                      />
+                                      <span
+                                        className={`flex-1 min-w-0 text-xs font-medium leading-snug break-words ${
+                                          sub.is_completed ? 'line-through text-gray-400' : 'text-gray-100'
+                                        }`}
                                       >
-                                        {sub.is_completed && <CheckCircle2 size={10} style={{ color: 'white' }} />}
-                                      </button>
-                                      <div className="min-w-0">
-                                        <div className={`text-xs font-semibold truncate ${sub.is_completed ? 'line-through text-gray-400' : 'text-gray-100'}`}>
-                                          {sub.name}
-                                        </div>
-                                        <div className="text-[10px] text-gray-400 truncate flex items-center gap-1">
-                                          <span>↳ {sub.parent_item_name}</span>
-                                          <span className="opacity-60">({sub.milestone_name})</span>
-                                        </div>
-                                      </div>
+                                        {sub.name}
+                                      </span>
+                                      {isSubExpanded ? (
+                                        <ChevronDown size={13} className="text-gray-400 flex-shrink-0" />
+                                      ) : (
+                                        <ChevronRight size={13} className="text-gray-500 flex-shrink-0" />
+                                      )}
                                     </div>
 
-                                    {renderPriorityControl(
-                                      sub.priority || 'NEXT',
-                                      sub.name,
-                                      () => handleSubItemPriorityChange(sub.id, getPromotedTier(sub.priority), sub.name),
-                                      () => handleSubItemPriorityChange(sub.id, getDemotedTier(sub.priority), sub.name),
-                                      (newTier) => handleSubItemPriorityChange(sub.id, newTier, sub.name),
-                                      `detached-sub-${sub.id}`,
-                                      'subitem'
+                                    {isSubExpanded && (
+                                      <div
+                                        className="px-2.5 pb-2.5 pt-2 border-t border-amber-500/20 space-y-2 cursor-default"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <div className="flex items-center justify-between gap-2">
+                                          <button
+                                            type="button"
+                                            className="flex items-center gap-1.5 text-xs text-gray-300 hover:text-white"
+                                            onClick={() => toggleSubItemComplete(sub)}
+                                          >
+                                            <span
+                                              className="checklist-check flex-shrink-0"
+                                              style={{ width: 15, height: 15, borderRadius: 3 }}
+                                            >
+                                              {sub.is_completed && <CheckCircle2 size={10} style={{ color: 'white' }} />}
+                                            </span>
+                                            <span>{sub.is_completed ? (isEn ? 'Completed' : '完了済み') : (isEn ? 'Incomplete' : '未完了')}</span>
+                                          </button>
+                                          <span className="text-[10px] text-gray-400 truncate">
+                                            ↳ {sub.parent_item_name} ({sub.milestone_name})
+                                          </span>
+                                        </div>
+
+                                        {renderLiteratureBadge(sub)}
+
+                                        <div className="flex items-center justify-between pt-1.5 border-t border-white/10">
+                                          {renderPriorityControl(
+                                            sub.priority || 'NEXT',
+                                            sub.name,
+                                            () => handleSubItemPriorityChange(sub.id, getPromotedTier(sub.priority), sub.name),
+                                            () => handleSubItemPriorityChange(sub.id, getDemotedTier(sub.priority), sub.name),
+                                            (newTier) => handleSubItemPriorityChange(sub.id, newTier, sub.name),
+                                            `detached-sub-${sub.id}`,
+                                            'subitem'
+                                          )}
+
+                                          <div className="flex items-center gap-1">
+                                            <button
+                                              type="button"
+                                              className="p-1 rounded text-gray-400 hover:text-white hover:bg-white/10"
+                                              onClick={() => {
+                                                setEditingSubItem(sub);
+                                                setSubItemForm({
+                                                  name: sub.name,
+                                                  data_type: sub.data_type,
+                                                  target_count: sub.target_count || 1,
+                                                  current_count: sub.current_count || 0,
+                                                  unit: sub.unit || '',
+                                                  priority: (sub.priority || 'NEXT') as PriorityTier,
+                                                  literature_id: sub.literature_id || null,
+                                                  literature_title: sub.literature_title || ''
+                                                });
+                                                setCurrentParentItemId(sub.milestone_item_id);
+                                                setShowSubItemModal(true);
+                                              }}
+                                              title={t('common.edit')}
+                                            >
+                                              <Edit size={12} />
+                                            </button>
+                                            <button
+                                              type="button"
+                                              className="p-1 rounded text-gray-400 hover:text-rose-400 hover:bg-white/10"
+                                              onClick={() => deleteSubItem(sub.id)}
+                                              title={t('common.delete')}
+                                            >
+                                              <Trash2 size={12} />
+                                            </button>
+                                          </div>
+                                        </div>
+                                      </div>
                                     )}
                                   </div>
-                                  {renderLiteratureBadge(sub)}
-                                </div>
-                              ))}
+                                );
+                              })}
                             </div>
                           )}
                         </>
@@ -1440,7 +1872,7 @@ export default function Milestones() {
                           <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-sm)', marginBottom: 4, flexWrap: 'wrap' }}>
                             <h3 className="card-title flex items-center gap-1.5">
                               {isStandalone && <span>📌</span>}
-                              <span>{ms.name}</span>
+                              <span>{isStandalone && isEn && ms.name === '独立タスク' ? t('milestones.standaloneTasks', 'Standalone Tasks') : ms.name}</span>
                             </h3>
                             {isStandalone && (
                               <span className="badge badge-primary text-[10px]">
@@ -1456,7 +1888,7 @@ export default function Milestones() {
                               <span style={{ fontSize: 'var(--font-size-xs)', color: 'var(--text-secondary)' }}>
                                 {t('milestones.deadlineDate', {
                                   date: new Date(ms.deadline + 'T00:00:00').toLocaleDateString(
-                                    i18n.language === 'en' ? 'en-US' : 'ja-JP',
+                                    isEn ? 'en-US' : 'ja-JP',
                                     { year: 'numeric', month: 'short', day: 'numeric' }
                                   )
                                 })}
@@ -2097,7 +2529,7 @@ export default function Milestones() {
                   <label className="text-xs font-semibold text-gray-300 block mb-1.5 flex items-center justify-between">
                     <span className="flex items-center gap-1.5">
                       <BookOpen className="w-3.5 h-3.5 text-indigo-400" />
-                      {t('milestones.linkedLiterature', '文献管理との連携')}
+                      {t('milestones.linkedLiterature', isEn ? 'Link with Literature' : '文献管理との連携')}
                     </span>
                     {itemForm.literature_id && (
                       <button
@@ -2105,7 +2537,7 @@ export default function Milestones() {
                         onClick={() => setItemForm({ ...itemForm, literature_id: null, literature_title: '' })}
                         className="text-[11px] text-rose-400 hover:text-rose-300 transition-colors"
                       >
-                        {t('milestones.removeLiteratureLink', '連携解除')}
+                        {t('milestones.removeLiteratureLink', isEn ? 'Unlink' : '連携解除')}
                       </button>
                     )}
                   </label>
@@ -2121,12 +2553,12 @@ export default function Milestones() {
                         literature_id: val,
                         literature_title: selected ? selected.title : '',
                         name: (!itemForm.name.trim() && selected)
-                          ? `【論文読了】${selected.authors ? selected.authors.split(',')[0] + ' et al.' : ''} (${selected.year || ''}) ${selected.title}`
+                          ? `${isEn ? '[Paper] ' : '【論文読了】'}${selected.authors ? selected.authors.split(',')[0] + ' et al.' : ''} (${selected.year || ''}) ${selected.title}`
                           : itemForm.name
                       });
                     }}
                   >
-                    <option value="">{t('common.none', 'なし（連携しない）')}</option>
+                    <option value="">{t('common.none', isEn ? 'None (no link)' : 'なし（連携しない）')}</option>
                     {literaturesList.map(lit => (
                       <option key={lit.id} value={lit.id}>
                         {lit.year ? `[${lit.year}] ` : ''}{lit.title} {lit.authors ? `- ${lit.authors.split(',')[0]}` : ''}
@@ -2134,7 +2566,7 @@ export default function Milestones() {
                     ))}
                   </select>
                   <span className="text-[11px] text-gray-400 block mt-1">
-                    {t('milestones.linkLiteratureHelp', 'このタスクを完了すると、文献管理の読了ステータスも自動で更新されます。')}
+                    {t('milestones.linkLiteratureHelp', isEn ? 'Completing this task will automatically update the paper reading status in Literature.' : 'このタスクを完了すると、文献管理の読了ステータスも自動で更新されます。')}
                   </span>
                 </div>
 
@@ -2249,7 +2681,7 @@ export default function Milestones() {
                   <label className="text-xs font-semibold text-gray-300 block mb-1.5 flex items-center justify-between">
                     <span className="flex items-center gap-1.5">
                       <BookOpen className="w-3.5 h-3.5 text-indigo-400" />
-                      {t('milestones.linkedLiterature', '文献管理との連携')}
+                      {t('milestones.linkedLiterature', isEn ? 'Link with Literature' : '文献管理との連携')}
                     </span>
                     {subItemForm.literature_id && (
                       <button
@@ -2257,7 +2689,7 @@ export default function Milestones() {
                         onClick={() => setSubItemForm({ ...subItemForm, literature_id: null, literature_title: '' })}
                         className="text-[11px] text-rose-400 hover:text-rose-300 transition-colors"
                       >
-                        {t('milestones.removeLiteratureLink', '連携解除')}
+                        {t('milestones.removeLiteratureLink', isEn ? 'Unlink' : '連携解除')}
                       </button>
                     )}
                   </label>
@@ -2273,12 +2705,12 @@ export default function Milestones() {
                         literature_id: val,
                         literature_title: selected ? selected.title : '',
                         name: (!subItemForm.name.trim() && selected)
-                          ? `【論文読了】${selected.authors ? selected.authors.split(',')[0] + ' et al.' : ''} (${selected.year || ''}) ${selected.title}`
+                          ? `${isEn ? '[Paper] ' : '【論文読了】'}${selected.authors ? selected.authors.split(',')[0] + ' et al.' : ''} (${selected.year || ''}) ${selected.title}`
                           : subItemForm.name
                       });
                     }}
                   >
-                    <option value="">{t('common.none', 'なし（連携しない）')}</option>
+                    <option value="">{t('common.none', isEn ? 'None (no link)' : 'なし（連携しない）')}</option>
                     {literaturesList.map(lit => (
                       <option key={lit.id} value={lit.id}>
                         {lit.year ? `[${lit.year}] ` : ''}{lit.title} {lit.authors ? `- ${lit.authors.split(',')[0]}` : ''}

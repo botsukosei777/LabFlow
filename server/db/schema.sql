@@ -380,6 +380,7 @@ CREATE TABLE IF NOT EXISTS polls (
     deadline TEXT,
     settings TEXT DEFAULT '{}',
     shared_id TEXT,
+    public_id TEXT,
     created_at TEXT DEFAULT (datetime('now', 'localtime')),
     updated_at TEXT DEFAULT (datetime('now', 'localtime')),
     FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE

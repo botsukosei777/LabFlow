@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
+import { useTranslation } from 'react-i18next';
 import { useAuth } from '../contexts/AuthContext';
 import { api } from '../api/client';
-import { Beaker, Loader2 } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
+import { LabFlowLogoBadge } from '../components/shared/LabFlowLogo';
 
 export default function Login() {
+  const { i18n } = useTranslation();
+  const isEn = i18n.language?.startsWith('en');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -31,7 +35,7 @@ export default function Login() {
       login(data.token, data.user);
       navigate('/');
     } catch (err: any) {
-      setError(err.message || 'ログインに失敗しました。');
+      setError(err.message || (isEn ? 'Login failed.' : 'ログインに失敗しました。'));
     } finally {
       setLoading(false);
     }
@@ -41,15 +45,13 @@ export default function Login() {
     <div className="min-h-screen w-full bg-gray-50 dark:bg-gray-900 flex flex-col items-center justify-center py-12 px-4 sm:px-6 lg:px-8" style={{ width: '100vw' }}>
       <div className="w-full max-w-md">
         <div className="flex justify-center">
-          <div className="p-3 bg-indigo-100 dark:bg-indigo-900/50 rounded-full">
-            <Beaker className="w-10 h-10 text-indigo-600 dark:text-indigo-400" />
-          </div>
+          <LabFlowLogoBadge size="lg" />
         </div>
         <h2 className="mt-6 text-center text-3xl font-extrabold text-gray-900 dark:text-white">
           LabFlow
         </h2>
         <p className="mt-2 text-center text-sm text-gray-600 dark:text-gray-400">
-          研究スケジュール管理アプリケーション
+          {isEn ? 'Research Schedule & Lab Workspace' : '研究スケジュール管理アプリケーション'}
         </p>
       </div>
 
@@ -64,7 +66,7 @@ export default function Login() {
 
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                ユーザー名
+                {isEn ? 'Username' : 'ユーザー名'}
               </label>
               <div className="mt-1">
                 <input
@@ -79,7 +81,7 @@ export default function Login() {
 
             <div>
               <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">
-                パスワード
+                {isEn ? 'Password' : 'パスワード'}
               </label>
               <div className="mt-1">
                 <input
@@ -98,7 +100,7 @@ export default function Login() {
                 disabled={loading}
                 className="w-full flex justify-center py-2 px-4 border border-transparent rounded-md shadow-sm text-sm font-medium text-white bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-indigo-500 disabled:opacity-50"
               >
-                {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : 'ログイン'}
+                {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : (isEn ? 'Log In' : 'ログイン')}
               </button>
             </div>
           </form>
@@ -109,13 +111,13 @@ export default function Login() {
                 <div className="w-full border-t border-gray-300 dark:border-gray-600" />
               </div>
               <div className="relative flex justify-center text-sm">
-                <span className="px-2 bg-white dark:bg-gray-800 text-gray-500">または</span>
+                <span className="px-2 bg-white dark:bg-gray-800 text-gray-500">{isEn ? 'or' : 'または'}</span>
               </div>
             </div>
 
             <div className="mt-6 text-center">
               <Link to="/register" className="text-sm font-medium text-indigo-600 hover:text-indigo-500 dark:text-indigo-400">
-                新規アカウント作成
+                {isEn ? 'Create New Account' : '新規アカウント作成'}
               </Link>
             </div>
           </div>

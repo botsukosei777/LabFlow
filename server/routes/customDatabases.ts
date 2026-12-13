@@ -81,7 +81,8 @@ router.get('/', (req, res) => {
 
     const formatted = databases.map(d => ({
       ...d,
-      columns: JSON.parse(d.columns_json || '[]')
+      columns: JSON.parse(d.columns_json || '[]'),
+      filter_presets: JSON.parse(d.filter_presets_json || '[]'),
     }));
 
     res.json(formatted);
@@ -114,6 +115,7 @@ router.post('/', (req, res) => {
     res.status(201).json({
       ...created,
       columns: JSON.parse(created.columns_json || '[]'),
+      filter_presets: JSON.parse(created.filter_presets_json || '[]'),
       item_count: 0
     });
   } catch (error: any) {
@@ -126,7 +128,7 @@ router.post('/', (req, res) => {
 router.put('/:id', (req, res) => {
   const userId = req.userId;
   const { id } = req.params;
-  const { name, description, category, columns } = req.body;
+  const { name, description, category, columns, filter_presets } = req.body;
 
   try {
     const existing = db.prepare(`
@@ -156,6 +158,10 @@ router.put('/:id', (req, res) => {
       updates.push('columns_json = ?');
       params.push(JSON.stringify(columns));
     }
+    if (filter_presets !== undefined) {
+      updates.push('filter_presets_json = ?');
+      params.push(JSON.stringify(filter_presets));
+    }
 
     params.push(id, userId);
     db.prepare(`
@@ -171,7 +177,8 @@ router.put('/:id', (req, res) => {
 
     res.json({
       ...updated,
-      columns: JSON.parse(updated.columns_json || '[]')
+      columns: JSON.parse(updated.columns_json || '[]'),
+      filter_presets: JSON.parse(updated.filter_presets_json || '[]'),
     });
   } catch (error: any) {
     console.error('Failed to update custom database:', error);
@@ -220,7 +227,7 @@ router.get('/:id/items', (req, res) => {
     const rows = db.prepare(`
       SELECT * FROM custom_database_items
       WHERE database_id = ? AND user_id = ?
-      ORDER BY id DESC
+      ORDER BY row_order ASC, id ASC
     `).all(id, userId) as any[];
 
     const items = rows.map(r => ({
@@ -314,6 +321,120 @@ router.put('/:id/items/:itemId', (req, res) => {
     });
   } catch (error: any) {
     console.error('Failed to update database item:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// PUT /api/custom-databases/:id/bulk-sync - Save full spreadsheet columns & rows atomically
+router.put('/:id/bulk-sync', (req, res) => {
+  const userId = req.userId;
+  const { id } = req.params;
+  const { name, description, columns, items, filter_presets } = req.body;
+
+  try {
+    const dbRow = db.prepare(`
+      SELECT * FROM custom_databases WHERE id = ? AND user_id = ?
+    `).get(id, userId) as any;
+
+    if (!dbRow) {
+      return res.status(404).json({ error: 'データベースが見つかりません' });
+    }
+
+    const syncTx = db.transaction(() => {
+      const updates: string[] = ["updated_at = datetime('now', 'localtime')"];
+      const params: any[] = [];
+      if (name !== undefined) {
+        updates.push('name = ?');
+        params.push(String(name).trim() || dbRow.name);
+      }
+      if (description !== undefined) {
+        updates.push('description = ?');
+        params.push(String(description));
+      }
+      if (Array.isArray(columns)) {
+        updates.push('columns_json = ?');
+        params.push(JSON.stringify(columns));
+      }
+      if (Array.isArray(filter_presets)) {
+        updates.push('filter_presets_json = ?');
+        params.push(JSON.stringify(filter_presets));
+      }
+      params.push(id, userId);
+      db.prepare(`UPDATE custom_databases SET ${updates.join(', ')} WHERE id = ? AND user_id = ?`).run(...params);
+
+      if (Array.isArray(items)) {
+        const existingRows = db.prepare(`
+          SELECT id FROM custom_database_items WHERE database_id = ? AND user_id = ?
+        `).all(id, userId) as Array<{ id: number }>;
+        const existingIdSet = new Set(existingRows.map(r => r.id));
+        const keptIdSet = new Set<number>();
+
+        const updateStmt = db.prepare(`
+          UPDATE custom_database_items
+          SET data_json = ?, row_order = ?, updated_at = datetime('now', 'localtime')
+          WHERE id = ? AND database_id = ? AND user_id = ?
+        `);
+        const insertStmt = db.prepare(`
+          INSERT INTO custom_database_items (database_id, user_id, data_json, row_order)
+          VALUES (?, ?, ?, ?)
+        `);
+
+        items.forEach((item: any, idx: number) => {
+          const dataObj = item && typeof item.data === 'object' && item.data !== null ? item.data : {};
+          const dataJson = JSON.stringify(dataObj);
+          const itemId = typeof item?.id === 'number' && existingIdSet.has(item.id) ? item.id : null;
+          if (itemId !== null) {
+            updateStmt.run(dataJson, idx, itemId, id, userId);
+            keptIdSet.add(itemId);
+          } else {
+            const ins = insertStmt.run(id, userId, dataJson, idx);
+            keptIdSet.add(Number(ins.lastInsertRowid));
+          }
+        });
+
+        // Remove rows that were deleted in the spreadsheet
+        const deleteStmt = db.prepare(`
+          DELETE FROM custom_database_items WHERE id = ? AND database_id = ? AND user_id = ?
+        `);
+        for (const oldId of existingIdSet) {
+          if (!keptIdSet.has(oldId)) {
+            deleteStmt.run(oldId, id, userId);
+          }
+        }
+      }
+    });
+
+    syncTx();
+
+    const updatedDb = db.prepare(`
+      SELECT cd.*,
+        (SELECT COUNT(*) FROM custom_database_items cdi WHERE cdi.database_id = cd.id) as item_count
+      FROM custom_databases cd
+      WHERE cd.id = ?
+    `).get(id) as any;
+
+    const savedRows = db.prepare(`
+      SELECT * FROM custom_database_items
+      WHERE database_id = ? AND user_id = ?
+      ORDER BY row_order ASC, id ASC
+    `).all(id, userId) as any[];
+
+    res.json({
+      database: {
+        ...updatedDb,
+        columns: JSON.parse(updatedDb.columns_json || '[]'),
+        filter_presets: JSON.parse(updatedDb.filter_presets_json || '[]'),
+      },
+      items: savedRows.map(r => ({
+        id: r.id,
+        database_id: r.database_id,
+        data: JSON.parse(r.data_json || '{}'),
+        created_at: r.created_at,
+        updated_at: r.updated_at,
+      })),
+    });
+  } catch (error: any) {
+    console.error('Failed to bulk sync custom database:', error);
     res.status(500).json({ error: error.message });
   }
 });

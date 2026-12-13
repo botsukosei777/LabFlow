@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { uploadImageFile } from '../../utils/markdownConfig';
 import { ImageCropModal } from './ImageCropModal';
+import { isTiffFile } from '../../utils/tiffConverter';
 
 export interface ImageGridModalProps {
   isOpen: boolean;
@@ -251,7 +252,7 @@ export const ImageGridModal: React.FC<ImageGridModalProps> = ({
   const handleSlotDrop = (e: React.DragEvent, index: number) => {
     e.preventDefault();
     e.stopPropagation();
-    const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/'));
+    const files = Array.from(e.dataTransfer.files).filter(f => f.type.startsWith('image/') || isTiffFile(f));
     if (files.length === 1 && files[0]) {
       handleSingleSlotUpload(files[0], index);
     } else if (files.length > 1) {
@@ -261,7 +262,7 @@ export const ImageGridModal: React.FC<ImageGridModalProps> = ({
 
   const handleSlotPaste = async (e: React.ClipboardEvent, index: number) => {
     const items = Array.from(e.clipboardData.items);
-    const imageItem = items.find(item => item.type.startsWith('image/'));
+    const imageItem = items.find(item => item.type.startsWith('image/') || item.type === 'image/tiff');
     if (imageItem) {
       e.preventDefault();
       const file = imageItem.getAsFile();
@@ -621,7 +622,7 @@ export const ImageGridModal: React.FC<ImageGridModalProps> = ({
                   ref={batchFileInputRef}
                   type="file"
                   multiple
-                  accept="image/*"
+                  accept="image/*,.tif,.tiff"
                   style={{ display: 'none' }}
                   onChange={e => {
                     if (e.target.files && e.target.files.length > 0) {
@@ -663,7 +664,7 @@ export const ImageGridModal: React.FC<ImageGridModalProps> = ({
           <input
             ref={singleFileInputRef}
             type="file"
-            accept="image/*"
+            accept="image/*,.tif,.tiff"
             style={{ display: 'none' }}
             onChange={e => {
               if (activeSlotIndex !== null && e.target.files && e.target.files[0]) {
@@ -1105,9 +1106,9 @@ export const ImageGridModal: React.FC<ImageGridModalProps> = ({
                         width: '100%',
                         maxWidth: '750px',
                         padding: '12px 16px',
-                        borderRadius: '6px',
-                        background: 'rgba(255, 255, 255, 0.03)',
-                        borderLeft: '3px solid #6366f1',
+                        borderRadius: '8px',
+                        background: 'rgba(20, 184, 166, 0.08)',
+                        border: '1px solid rgba(20, 184, 166, 0.28)',
                         fontSize: '13px',
                         color: '#cbd5e1',
                         fontStyle: 'italic',

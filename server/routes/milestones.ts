@@ -71,6 +71,61 @@ router.post('/', (req, res) => {
   res.status(201).json(created);
 });
 
+// PUT batch reorder & priority update for Priority Tree drag-and-drop
+router.put('/reorder', (req, res) => {
+  const { items, subitems } = req.body as {
+    items?: Array<{ id: number; priority: string; order_index: number }>;
+    subitems?: Array<{ id: number; priority: string; order_index: number }>;
+  };
+
+  const validPriorities = new Set(['NOW', 'NEXT', 'LATER', 'IDEAS']);
+
+  const verifyItemStmt = db.prepare(`
+    SELECT m.user_id
+    FROM milestone_items i
+    JOIN milestones m ON i.milestone_id = m.id
+    WHERE i.id = ?
+  `);
+  const updateItemStmt = db.prepare(
+    `UPDATE milestone_items SET priority = ?, order_index = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
+  );
+
+  const verifySubStmt = db.prepare(`
+    SELECT m.user_id
+    FROM milestone_sub_items si
+    JOIN milestone_items i ON si.milestone_item_id = i.id
+    JOIN milestones m ON i.milestone_id = m.id
+    WHERE si.id = ?
+  `);
+  const updateSubStmt = db.prepare(
+    `UPDATE milestone_sub_items SET priority = ?, order_index = ?, updated_at = datetime('now', 'localtime') WHERE id = ?`
+  );
+
+  const runBatch = db.transaction(() => {
+    if (Array.isArray(items)) {
+      for (const entry of items) {
+        if (!entry || !validPriorities.has(entry.priority)) continue;
+        const owner = verifyItemStmt.get(entry.id) as any;
+        if (owner && owner.user_id === req.userId) {
+          updateItemStmt.run(entry.priority, Math.max(0, Number(entry.order_index) || 0), entry.id);
+        }
+      }
+    }
+    if (Array.isArray(subitems)) {
+      for (const entry of subitems) {
+        if (!entry || !validPriorities.has(entry.priority)) continue;
+        const owner = verifySubStmt.get(entry.id) as any;
+        if (owner && owner.user_id === req.userId) {
+          updateSubStmt.run(entry.priority, Math.max(0, Number(entry.order_index) || 0), entry.id);
+        }
+      }
+    }
+  });
+
+  runBatch();
+  res.json({ ok: true });
+});
+
 // PUT update milestone
 router.put('/:id', (req, res) => {
   const { name, description, deadline, status } = req.body;

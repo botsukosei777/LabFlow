@@ -11,7 +11,6 @@ import {
   Settings,
   ChevronLeft,
   ChevronRight,
-  Beaker,
   LogOut,
   User,
   Users,
@@ -22,6 +21,7 @@ import {
   CheckSquare,
 } from 'lucide-react';
 import SidebarAlerts from './SidebarAlerts';
+import { LabFlowLogoBadge, useSeasonalEvent } from '../shared/LabFlowLogo';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -33,21 +33,23 @@ const navItems = [
   { path: '/calendar', icon: CalendarDays, labelKey: 'nav.calendar' },
   { path: '/experiments', icon: FlaskConical, labelKey: 'nav.experiments' },
   { path: '/notebook', icon: Book, labelKey: 'nav.notebook' },
-  { path: '/analysis', icon: BarChart2, labelKey: 'nav.analysis', fallbackLabel: '分析' },
-  { path: '/literature', icon: Library, labelKey: 'nav.literature', fallbackLabel: '文献管理' },
+  { path: '/analysis', icon: BarChart2, labelKey: 'nav.analysis', fallbackLabelJa: '分析', fallbackLabelEn: 'Analysis' },
+  { path: '/literature', icon: Library, labelKey: 'nav.literature', fallbackLabelJa: '文献管理', fallbackLabelEn: 'Literature' },
   { path: '/milestones', icon: Target, labelKey: 'nav.milestones' },
   { path: '/inventory', icon: Package, labelKey: 'nav.inventory' },
   { path: '/routines', icon: RotateCcw, labelKey: 'nav.routines' },
   { path: '/teams', icon: Users, labelKey: 'nav.teams' },
-  { path: '/polls', icon: CheckSquare, labelKey: 'nav.polls', fallbackLabel: 'Polls' },
+  { path: '/polls', icon: CheckSquare, labelKey: 'nav.polls', fallbackLabelJa: '投票', fallbackLabelEn: 'Polls' },
   { path: '/settings', icon: Settings, labelKey: 'nav.settings' },
 ];
 
 export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
   const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.startsWith('en');
   const location = useLocation();
   const navigate = useNavigate();
   const { user, logout, isSingleUserMode } = useAuth();
+  const { event: seasonalEvent } = useSeasonalEvent();
 
   const handleLogout = () => {
     logout();
@@ -57,10 +59,16 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
   return (
     <aside className="sidebar">
       <div className="sidebar-header">
-        <div className="sidebar-logo">
-          <Beaker size={20} />
-        </div>
-        <span className="sidebar-title">{t('app.name', 'LabFlow')}</span>
+        <LabFlowLogoBadge size="sm" />
+        <span className="sidebar-title">
+          <span>{t('app.name', 'LabFlow')}</span>
+          <span
+            className="sidebar-version-pill"
+            title={seasonalEvent.id !== 'default' ? (isEn ? seasonalEvent.greetingEn : seasonalEvent.greetingJa) : undefined}
+          >
+            {seasonalEvent.id !== 'default' ? (isEn ? seasonalEvent.labelEn : seasonalEvent.labelJa) : 'v3.0'}
+          </span>
+        </span>
       </div>
 
       <nav className="sidebar-nav">
@@ -77,7 +85,7 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
               className={`sidebar-nav-item ${isActive ? 'active' : ''}`}
             >
               <Icon size={20} />
-              <span className="sidebar-nav-label">{t(item.labelKey, { defaultValue: (item as any).fallbackLabel || '' })}</span>
+              <span className="sidebar-nav-label">{t(item.labelKey, { defaultValue: (isEn ? (item as any).fallbackLabelEn : (item as any).fallbackLabelJa) || '' })}</span>
             </NavLink>
           );
         })}
@@ -85,17 +93,23 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
 
       <div className="sidebar-footer">
         {!collapsed && user && !isSingleUserMode && (
-          <div className="mb-4 flex items-center justify-between bg-white/5 dark:bg-black/20 p-2 rounded-lg">
+          <div
+            className="mb-3 flex items-center justify-between p-2 rounded-lg border"
+            style={{ background: 'var(--bg-surface)', borderColor: 'var(--border-default)' }}
+          >
             <div className="flex items-center gap-2 overflow-hidden">
-              <div className="bg-indigo-600 rounded-full p-1 flex-shrink-0">
-                <User size={16} className="text-white" />
+              <div
+                className="rounded-md p-1.5 flex-shrink-0 flex items-center justify-center"
+                style={{ background: 'var(--color-primary-dim)', color: 'var(--color-primary)' }}
+              >
+                <User size={14} />
               </div>
-              <span className="text-sm font-medium truncate" style={{ color: 'var(--text-secondary)' }}>
+              <span className="text-xs font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
                 {user.username}
               </span>
             </div>
-            <button onClick={handleLogout} className="p-1 hover:text-red-500 transition-colors" title="ログアウト">
-              <LogOut size={16} />
+            <button onClick={handleLogout} className="p-1 hover:text-red-500 transition-colors" title={isEn ? 'Log out' : 'ログアウト'} style={{ color: 'var(--text-tertiary)' }}>
+              <LogOut size={15} />
             </button>
           </div>
         )}

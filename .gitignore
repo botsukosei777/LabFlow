@@ -3,6 +3,7 @@ node_modules/
 
 # Build output
 dist/
+dist-public/
 release/
 *.zip
 *.tar.gz
@@ -14,8 +15,11 @@ release/
 *.sqlite
 data/documents/
 data/literature_files/
+data/manuscripts/
+data/manuscript_images/
 data/notebooks/
 data/notebook_images/
+data/sequences/
 data/uploads/
 data/temp_uploads/
 data/labflow-backup-*
@@ -76,8 +80,9 @@ server.cjs
 update.bat
 start.bat
 
-# AI Agent configs / instructions / subagents
+# AI Agent configs / instructions / subagents / design notes
 AGENTS.md
 GEMINI.md
+DESIGN.md
 .agent/
 .agents/

@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo, useContext } from 'react';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api/client';
 import { ToastContext } from '../App';
+import { GeminiAssistModal } from '../components/shared/GeminiAssistModal';
 import type { LiteratureItem, PaperType } from '../types';
 import {
   Library,
@@ -44,6 +45,7 @@ const PAPER_TYPE_LABELS: Record<PaperType, { label: string; color: string }> = {
 
 export default function Literature() {
   const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.startsWith('en');
   const { addToast } = useContext(ToastContext);
 
   const getPaperTypeLabel = (type: PaperType) => {
@@ -67,6 +69,7 @@ export default function Literature() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [showEditModal, setShowEditModal] = useState(false);
   const [showDetailModal, setShowDetailModal] = useState(false);
+  const [aiLitTarget, setAiLitTarget] = useState<LiteratureItem | null>(null);
   const [showImportModal, setShowImportModal] = useState(false);
   const [showTeamImportModal, setShowTeamImportModal] = useState(false);
   const [shareTarget, setShareTarget] = useState<{ id: number; name: string } | null>(null);
@@ -402,7 +405,7 @@ export default function Literature() {
             style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-xs)' }}
           >
             <Download size={16} />
-            <span>{t('common.importFromTeam', 'チームからインポート')}</span>
+            <span>{t('common.importFromTeam', isEn ? 'Import from Team' : 'チームからインポート')}</span>
           </button>
           <button
             className="btn btn-secondary"
@@ -675,7 +678,7 @@ export default function Literature() {
                         {item.journal || '—'}
                       </div>
                       <div style={{ color: 'var(--text-secondary)', marginTop: 2 }}>
-                        {item.year ? (i18n.language === 'en' ? item.year : `${item.year}年`) : ''}
+                        {item.year ? (isEn ? item.year : `${item.year}年`) : ''}
                         {item.volume ? ` Vol.${item.volume}` : ''}
                         {item.issue ? `(${item.issue})` : ''}
                         {item.pages ? ` pp.${item.pages}` : ''}
@@ -752,9 +755,17 @@ export default function Literature() {
                       <div style={{ display: 'flex', justifyContent: 'center', gap: 4 }}>
                         <button
                           className="btn btn-ghost btn-sm"
+                          style={{ padding: 4, color: '#14B8A6' }}
+                          onClick={() => setAiLitTarget(item)}
+                          title={isEn ? 'Structured summary with Gemini AI' : 'Gemini AI でこの論文を構造化要約'}
+                        >
+                          <Sparkles size={15} />
+                        </button>
+                        <button
+                          className="btn btn-ghost btn-sm"
                           style={{ padding: 4, color: 'var(--color-primary)' }}
                           onClick={() => setShareTarget({ id: item.id, name: item.title })}
-                          title={t('common.share', 'チームへ共有')}
+                          title={t('common.share', isEn ? 'Share to Team' : 'チームへ共有')}
                         >
                           <Share2 size={15} />
                         </button>
@@ -1202,7 +1213,7 @@ export default function Literature() {
                   onClick={() => setShareTarget({ id: activeItem.id, name: activeItem.title })}
                 >
                   <Share2 size={14} />
-                  <span>{t('common.share', 'チームへ共有')}</span>
+                  <span>{t('common.share', isEn ? 'Share to Team' : 'チームへ共有')}</span>
                 </button>
                 <button className="btn btn-secondary btn-sm" onClick={() => { setShowDetailModal(false); openEdit(activeItem); }}>
                   <Edit2 size={14} />
@@ -1592,6 +1603,30 @@ export default function Literature() {
             setShareTarget(null);
             loadData();
           }}
+        />
+      )}
+
+      {/* ─── GEMINI LITERATURE SUMMARY MODAL ─── */}
+      {aiLitTarget && (
+        <GeminiAssistModal
+          isOpen={true}
+          onClose={() => setAiLitTarget(null)}
+          mode="literature"
+          literature={aiLitTarget}
+          onSaveToNotes={async (summaryText) => {
+            const summaryHeading = isEn ? '### Gemini Summary' : '### Gemini 要約';
+            const nextNotes = aiLitTarget.notes
+              ? `${aiLitTarget.notes}\n\n---\n${summaryHeading}\n${summaryText}`
+              : `${summaryHeading}\n${summaryText}`;
+            const updated = await api.put<LiteratureItem>(`/literature/${aiLitTarget.id}`, {
+              ...aiLitTarget,
+              notes: nextNotes,
+            });
+            setItems(prev => prev.map(i => (i.id === updated.id ? updated : i)));
+            if (activeItem?.id === updated.id) setActiveItem(updated);
+            addToast('success', isEn ? 'Saved Gemini structured summary to paper notes' : 'Gemini の構造化要約を論文メモへ保存しました');
+          }}
+          onNotify={(type, msg) => addToast(type, msg)}
         />
       )}
 

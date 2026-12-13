@@ -2,21 +2,24 @@ import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'rea
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
-import { Activity, AlertCircle, Clock, Microscope, Presentation } from 'lucide-react';
+import { Activity, AlertCircle, Clock, Microscope, Presentation, Dna } from 'lucide-react';
 
 const ImageProcessor = lazy(() => import('../components/analysis/ImageProcessor'));
 const SlideStudio = lazy(() => import('../components/analysis/SlideStudio'));
+const SequenceStudio = lazy(() => import('../components/analysis/sequence/SequenceStudio'));
 
-type AnalysisTab = 'duration' | 'image' | 'slides';
+type AnalysisTab = 'duration' | 'image' | 'slides' | 'sequence';
 
 export default function Analysis() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.startsWith('en');
   const location = useLocation();
   const navigate = useNavigate();
 
   const isImageTab = location.pathname.includes('/image_analysis') || location.pathname.includes('/image');
   const isSlidesTab = location.pathname.includes('/slides') || location.pathname.includes('/slide');
-  const activeTab: AnalysisTab = isSlidesTab ? 'slides' : (isImageTab ? 'image' : 'duration');
+  const isSequenceTab = location.pathname.includes('/sequence') || location.pathname.includes('/dna');
+  const activeTab: AnalysisTab = isSequenceTab ? 'sequence' : (isSlidesTab ? 'slides' : (isImageTab ? 'image' : 'duration'));
 
   const [protocols, setProtocols] = useState<any[]>([]);
   const [selectedProtocol, setSelectedProtocol] = useState<string>('');
@@ -25,7 +28,7 @@ export default function Analysis() {
   const [visibleBlocks, setVisibleBlocks] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    api.get('/analysis/protocols')
+    api.get<any[]>('/analysis/protocols')
       .then(res => {
         setProtocols(res);
         if (res.length > 0) setSelectedProtocol(res[0].id.toString());
@@ -37,7 +40,7 @@ export default function Analysis() {
     if (!selectedProtocol) return;
     setLoading(true);
     setVisibleBlocks({});
-    api.get(`/analysis/duration/${selectedProtocol}`)
+    api.get<any[]>(`/analysis/duration/${selectedProtocol}`)
       .then(res => setExperiments(res))
       .catch(console.error)
       .finally(() => setLoading(false));
@@ -160,14 +163,16 @@ export default function Analysis() {
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 'var(--space-xl)' }}>
         <div>
           <h1 style={{ fontSize: 'var(--font-size-2xl)', fontWeight: 'var(--font-weight-bold)', color: 'var(--text-primary)', marginBottom: 'var(--space-xs)' }}>
-            {t('analysis.title', '分析')}
+            {t('analysis.title', isEn ? 'Analysis' : '分析')}
           </h1>
           <p style={{ color: 'var(--text-secondary)' }}>
             {activeTab === 'duration'
-              ? t('analysis.subtitle', '実験の所要時間の予実差や傾向を分析します。')
+              ? t('analysis.subtitle', isEn ? 'Analyze estimated vs. actual experiment durations and trends.' : '実験の所要時間の予実差や傾向を分析します。')
               : activeTab === 'image'
-              ? t('analysis.imageSubtitle', '画像上の対象を囲み、ラベリング・定量分析を行います。')
-              : t('analysis.slidesSubtitle', 'プレゼンテーション用スライドの作成・生命科学者向けの作図と.pptx出力を行います。')}
+              ? t('analysis.imageSubtitle', isEn ? 'Outline regions of interest on images for labeling and quantitative analysis.' : '画像上の対象を囲み、ラベリング・定量分析を行います。')
+              : activeTab === 'slides'
+              ? t('analysis.slidesSubtitle', isEn ? 'Create presentation slides and life-science figures with .pptx export.' : 'プレゼンテーション用スライドの作成・生命科学者向けの作図と.pptx出力を行います。')
+              : t('analysis.sequenceSubtitle', isEn ? 'Manage linear/circular DNA and protein sequences, annotations, primer design (Inventory DB sync), restriction enzymes, codon optimization, and .ab1 trace alignment.' : 'DNA（直鎖・環状プラスミド）・タンパク質配列の管理、アノテーション、プライマー設計（在庫DB連携）、制限酵素・コドン最適化・.ab1照合を行います。')}
           </p>
         </div>
       </div>
@@ -198,7 +203,7 @@ export default function Analysis() {
           }}
         >
           <Clock size={16} />
-          <span>{t('analysis.tabDuration', '実験時間分析')}</span>
+          <span>{t('analysis.tabDuration', isEn ? 'Experiment Duration' : '実験時間分析')}</span>
         </button>
         <button
           onClick={() => navigate('/analysis/image_analysis')}
@@ -219,7 +224,7 @@ export default function Analysis() {
           }}
         >
           <Microscope size={16} />
-          <span>{t('analysis.tabImage', '画像処理ツール')}</span>
+          <span>{t('analysis.tabImage', isEn ? 'Image Analysis' : '画像処理ツール')}</span>
         </button>
         <button
           onClick={() => navigate('/analysis/slides')}
@@ -240,7 +245,28 @@ export default function Analysis() {
           }}
         >
           <Presentation size={16} />
-          <span>{t('analysis.tabSlides', 'スライド作成 (PPTX)')}</span>
+          <span>{t('analysis.tabSlides', isEn ? 'Slide Studio (PPTX)' : 'スライド作成 (PPTX)')}</span>
+        </button>
+        <button
+          onClick={() => navigate('/analysis/sequence')}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-xs)',
+            padding: 'var(--space-sm) var(--space-lg)',
+            border: 'none',
+            borderBottom: activeTab === 'sequence' ? '2px solid var(--color-primary)' : '2px solid transparent',
+            marginBottom: '-2px',
+            background: 'none',
+            color: activeTab === 'sequence' ? 'var(--color-primary)' : 'var(--text-secondary)',
+            fontWeight: activeTab === 'sequence' ? 'var(--font-weight-semibold)' : 'var(--font-weight-normal)',
+            fontSize: 'var(--font-size-sm)',
+            cursor: 'pointer',
+            transition: 'all 0.2s ease'
+          }}
+        >
+          <Dna size={16} />
+          <span>{t('analysis.tabSequence', 'DNA / Protein Viewer')}</span>
         </button>
       </div>
 
@@ -249,7 +275,7 @@ export default function Analysis() {
         <>
           <div className="card" style={{ marginBottom: 'var(--space-xl)' }}>
             <div className="card-body">
-              <label className="form-label">{t('analysis.selectProtocol', 'プロトコルを選択')}</label>
+              <label className="form-label">{t('analysis.selectProtocol', isEn ? 'Select Protocol' : 'プロトコルを選択')}</label>
               <select 
                 className="form-input" 
                 style={{ maxWidth: 500 }}
@@ -265,12 +291,12 @@ export default function Analysis() {
             </div>
           </div>
 
-          {loading && <p>{t('common.loading', '読み込み中...')}</p>}
+          {loading && <p>{t('common.loading', isEn ? 'Loading...' : '読み込み中...')}</p>}
 
           {!loading && analysisData && Object.keys(analysisData).length === 0 && (
             <div className="card" style={{ padding: 'var(--space-xl)', textAlign: 'center', color: 'var(--text-secondary)' }}>
               <Activity size={48} style={{ margin: '0 auto var(--space-md)', opacity: 0.2 }} />
-              <p>{t('analysis.noData', '完了した実験データがありません。')}</p>
+              <p>{t('analysis.noData', isEn ? 'No completed experiment data available.' : '完了した実験データがありません。')}</p>
             </div>
           )}
 
@@ -280,7 +306,7 @@ export default function Analysis() {
               <div className="card" style={{ marginBottom: 'var(--space-md)' }}>
                 <div className="card-body" style={{ display: 'flex', flexWrap: 'wrap', gap: 'var(--space-md)', alignItems: 'center' }}>
                   <span style={{ fontWeight: 'var(--font-weight-semibold)', fontSize: 'var(--font-size-sm)', color: 'var(--text-secondary)', marginRight: 'var(--space-sm)' }}>
-                    {t('analysis.showBlocks', '表示するブロック:')}
+                    {t('analysis.showBlocks', isEn ? 'Visible Blocks:' : '表示するブロック:')}
                   </span>
                   {Object.values(analysisData).map(block => (
                     <label key={block.blockKey} style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 'var(--font-size-sm)', cursor: 'pointer' }}>
@@ -298,7 +324,7 @@ export default function Analysis() {
               <div className="grid grid-2">
                 {Object.values(analysisData)
                   .filter(block => visibleBlocks[block.blockKey] !== false)
-                  .map(block => <BlockChart key={block.blockKey} block={block} colors={colors} chartHeight={CHART_HEIGHT} barWidth={BAR_WIDTH} colWidth={COL_WIDTH} t={t} />)}
+                  .map(block => <BlockChart key={block.blockKey} block={block} colors={colors} chartHeight={CHART_HEIGHT} barWidth={BAR_WIDTH} colWidth={COL_WIDTH} t={t} isEn={isEn} />)}
               </div>
             </>
           )}
@@ -307,15 +333,22 @@ export default function Analysis() {
 
       {/* Image Processing Tab */}
       {activeTab === 'image' && (
-        <Suspense fallback={<div className="card" style={{ padding: 'var(--space-xl)', textAlign: 'center' }}>{t('common.loading', '読み込み中...')}</div>}>
+        <Suspense fallback={<div className="card" style={{ padding: 'var(--space-xl)', textAlign: 'center' }}>{t('common.loading', isEn ? 'Loading...' : '読み込み中...')}</div>}>
           <ImageProcessor />
         </Suspense>
       )}
 
       {/* Slide Studio Tab (PowerPoint & Life Science Drawing) */}
       {activeTab === 'slides' && (
-        <Suspense fallback={<div className="card" style={{ padding: 'var(--space-xl)', textAlign: 'center' }}>{t('common.loading', '読み込み中...')}</div>}>
+        <Suspense fallback={<div className="card" style={{ padding: 'var(--space-xl)', textAlign: 'center' }}>{t('common.loading', isEn ? 'Loading...' : '読み込み中...')}</div>}>
           <SlideStudio />
+        </Suspense>
+      )}
+
+      {/* DNA / Protein Sequence Viewer Tab */}
+      {activeTab === 'sequence' && (
+        <Suspense fallback={<div className="card" style={{ padding: 'var(--space-xl)', textAlign: 'center' }}>{t('common.loading', isEn ? 'Loading...' : '読み込み中...')}</div>}>
+          <SequenceStudio />
         </Suspense>
       )}
     </div>
@@ -323,7 +356,7 @@ export default function Analysis() {
 }
 
 // Separate component so we can use refs for SVG overlay
-function BlockChart({ block, colors, chartHeight, barWidth, colWidth, t }: any) {
+function BlockChart({ block, colors, chartHeight, barWidth, colWidth, t, isEn }: any) {
   const [svgLines, setSvgLines] = useState<string>('');
 
   const allBars = [
@@ -370,7 +403,7 @@ function BlockChart({ block, colors, chartHeight, barWidth, colWidth, t }: any) 
       </div>
       <div className="card-body">
         <div style={{ fontSize: 'var(--font-size-xs)', color: 'var(--text-secondary)', marginBottom: 'var(--space-md)' }}>
-          {t('analysis.chartDescription', '※サンプル数依存のステップは「1バッチあたり」の時間に正規化して表示しています。')}
+          {t('analysis.chartDescription', isEn ? '* Sample-dependent steps are normalized to duration per batch.' : '※サンプル数依存のステップは「1バッチあたり」の時間に正規化して表示しています。')}
         </div>
         
         <div style={{ overflowX: 'auto', paddingBottom: 'var(--space-sm)' }}>
@@ -387,7 +420,7 @@ function BlockChart({ block, colors, chartHeight, barWidth, colWidth, t }: any) 
                     {block.estimatedSteps.map((step: any, sIdx: number) => (
                       <div 
                         key={sIdx} 
-                        title={`${step.name}: ${Math.round(step.estimated)} min (${t('analysis.estimated', '見込み')})`}
+                        title={`${step.name}: ${Math.round(step.estimated)} min (${t('analysis.estimated', isEn ? 'Estimated' : '見込み')})`}
                         style={{ 
                           height: `${Math.max(1, step.estimated * scale)}px`, 
                           backgroundColor: colors[sIdx % colors.length],
@@ -405,7 +438,7 @@ function BlockChart({ block, colors, chartHeight, barWidth, colWidth, t }: any) 
                       {_exp.steps.map((step: any, sIdx: number) => (
                         <div 
                           key={sIdx} 
-                          title={`${step.name}: ${Math.round(step.actual)} min (${t('analysis.actual', '実績')})`}
+                          title={`${step.name}: ${Math.round(step.actual)} min (${t('analysis.actual', isEn ? 'Actual' : '実績')})`}
                           style={{ 
                             height: `${Math.max(1, step.actual * scale)}px`, 
                             backgroundColor: colors[sIdx % colors.length],
@@ -424,10 +457,10 @@ function BlockChart({ block, colors, chartHeight, barWidth, colWidth, t }: any) 
               {/* Estimated label */}
               <div style={{ width: colWidth, textAlign: 'center' }}>
                 <div style={{ fontSize: '10px', fontWeight: 'bold', color: 'var(--text-secondary)' }}>
-                  {t('analysis.estimated', '見込み')}
+                  {t('analysis.estimated', isEn ? 'Est.' : '見込み')}
                 </div>
                 <div style={{ fontSize: '9px', color: 'var(--text-secondary)' }}>
-                  {Math.round(estimatedTotal)}{t('analysis.min', '分')}
+                  {Math.round(estimatedTotal)}{t('analysis.min', isEn ? ' min' : '分')}
                 </div>
               </div>
               {/* Actual labels */}
@@ -442,10 +475,10 @@ function BlockChart({ block, colors, chartHeight, barWidth, colWidth, t }: any) 
                       {exp.date}
                     </div>
                     <div style={{ fontSize: '9px', color: 'var(--text-secondary)' }}>
-                      {Math.round(actualTotal)}{t('analysis.min', '分')}
+                      {Math.round(actualTotal)}{t('analysis.min', isEn ? ' min' : '分')}
                     </div>
                     {exp.totalActual > exp.totalEstimated * 1.5 && (
-                      <div style={{ color: 'var(--color-danger)', marginTop: 1 }} title={t('analysis.overtime', '見込み時間を大きく超過しています')}>
+                      <div style={{ color: 'var(--color-danger)', marginTop: 1 }} title={t('analysis.overtime', isEn ? 'Significantly exceeded estimated duration' : '見込み時間を大きく超過しています')}>
                         <AlertCircle size={12} />
                       </div>
                     )}

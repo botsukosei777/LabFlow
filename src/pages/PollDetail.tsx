@@ -1,7 +1,7 @@
 import { useState, useEffect, useContext, useMemo } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
-import { CheckSquare, CalendarDays, ArrowLeft, Save, Plus, Trash2, Users, Share2, Download, Loader2 } from 'lucide-react';
+import { CheckSquare, CalendarDays, ArrowLeft, Save, Plus, Trash2, Users, Share2, Download, Loader2, Globe, Lock, Copy, Check, ExternalLink } from 'lucide-react';
 import { api } from '../api/client';
 import { supabaseGet, supabasePost } from '../api/supabaseClient';
 import { ToastContext } from '../App';
@@ -32,6 +32,16 @@ export default function PollDetail() {
   const [teamFetchError, setTeamFetchError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
 
+  // External Public Sharing State (GitHub Pages / Web)
+  const [showPublicModal, setShowPublicModal] = useState(false);
+  const [publicPassword, setPublicPassword] = useState('');
+  const [publicBaseUrl, setPublicBaseUrl] = useState(() => {
+    return localStorage.getItem('labflow-public-poll-base-url') || `${window.location.origin}/public-polls`;
+  });
+  const [publishingPublic, setPublishingPublic] = useState(false);
+  const [syncingPublic, setSyncingPublic] = useState(false);
+  const [copiedPublic, setCopiedPublic] = useState(false);
+
   const fetchTeams = async () => {
     setTeamFetchError(null);
     try {
@@ -47,6 +57,12 @@ export default function PollDetail() {
     try {
       const data = await api.get<Poll>(`/polls/${id}`);
       setPoll(data);
+      if (data.settings?.public_password) {
+        setPublicPassword(data.settings.public_password);
+      }
+      if (data.settings?.public_base_url) {
+        setPublicBaseUrl(data.settings.public_base_url);
+      }
       
       const existingVote = data.votes?.find((v: any) => 
         v.user_id === user?.id || 
@@ -91,6 +107,77 @@ export default function PollDetail() {
     }
   };
 
+  const handlePublishPublic = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!poll || !publicPassword.trim()) {
+      addToast('error', t('polls.publicPasswordRequired', '閲覧・回答用パスワードを設定してください'));
+      return;
+    }
+    setPublishingPublic(true);
+    try {
+      const cleanUrl = publicBaseUrl.trim() || `${window.location.origin}/public-polls`;
+      localStorage.setItem('labflow-public-poll-base-url', cleanUrl);
+      await api.post(`/polls/${poll.id}/publish-public`, {
+        password: publicPassword.trim(),
+        publicBaseUrl: cleanUrl
+      });
+      addToast('success', t('polls.publishedPublicSuccess', '外部公開リンクを発行しました'));
+      await fetchPoll();
+    } catch (err: any) {
+      addToast('error', err.message || t('common.errorOccurred', '公開に失敗しました'));
+    } finally {
+      setPublishingPublic(false);
+    }
+  };
+
+  const handleSyncPublicVotes = async () => {
+    if (!poll?.public_id) return;
+    setSyncingPublic(true);
+    try {
+      const res = await api.post<{ updatedCount: number; totalVotes: number }>(`/polls/${poll.id}/sync-public`, {
+        password: publicPassword || poll.settings?.public_password
+      });
+      await fetchPoll();
+      addToast('success', t('polls.syncedPublicVotesSuccess', { count: res.totalVotes, defaultValue: `外部回答を同期しました（全${res.totalVotes}件）` }));
+    } catch (err: any) {
+      addToast('error', err.message || t('common.errorOccurred', '同期に失敗しました'));
+    } finally {
+      setSyncingPublic(false);
+    }
+  };
+
+  const handleUnpublishPublic = async () => {
+    if (!poll?.public_id) return;
+    if (!window.confirm(t('polls.confirmUnpublishPublic', '外部公開を解除しますか？（クラウド上の公開データも削除されます）'))) return;
+    try {
+      await api.delete(`/polls/${poll.id}/publish-public`);
+      addToast('info', t('polls.unpublishedPublicSuccess', '外部公開を解除しました'));
+      setShowPublicModal(false);
+      await fetchPoll();
+    } catch (err: any) {
+      addToast('error', err.message || '解除に失敗しました');
+    }
+  };
+
+  const getShareablePublicUrl = () => {
+    if (!poll?.public_id) return '';
+    const base = (publicBaseUrl || `${window.location.origin}/public-polls`).trim().replace(/\?.*$/, '');
+    return `${base}?id=${poll.public_id}`;
+  };
+
+  const handleCopyPublicInvite = () => {
+    if (!poll?.public_id) return;
+    const url = getShareablePublicUrl();
+    const pass = publicPassword || poll.settings?.public_password || '';
+    const text = i18n.language === 'en'
+      ? `[Schedule Poll] ${poll.title}\nURL: ${url}\nPassword: ${pass}`
+      : `【日程調整】${poll.title}\nURL: ${url}\nパスワード: ${pass}`;
+    navigator.clipboard.writeText(text);
+    setCopiedPublic(true);
+    setTimeout(() => setCopiedPublic(false), 2500);
+    addToast('info', t('polls.copiedPublicInvite', '共有案内文（URL＋パスワード）をコピーしました'));
+  };
+
   useEffect(() => {
     fetchPoll();
   }, [id, user?.id]);
@@ -114,6 +201,12 @@ export default function PollDetail() {
           }
         } catch(e) {}
       }
+
+      if (poll.public_id) {
+        await api.post(`/polls/${poll.id}/sync-public`, {
+          password: publicPassword || poll.settings?.public_password
+        }).catch(() => null);
+      }
       
       fetchPoll();
     } catch (e) {
@@ -128,7 +221,7 @@ export default function PollDetail() {
     try {
       await supabasePost(`/shared/polls/${poll.id}/share`, { team_id: shareTeamId });
       addToast('success', t('common.sharedSuccessfully', 'チームに共有しました'));
-      setShowShareModal(false);
+      setShowShareModal(null as any);
       fetchPoll();
     } catch (error: any) {
       addToast('error', error.message || '共有に失敗しました');
@@ -136,8 +229,6 @@ export default function PollDetail() {
   };
 
   const isCreator = poll.user_id === user?.id && !poll.settings?.is_imported;
-
-
 
   return (
     <div className="poll-detail-page p-6 max-w-7xl mx-auto">
@@ -151,7 +242,7 @@ export default function PollDetail() {
 
       <div className="bg-white dark:bg-gray-800 rounded-xl p-6 shadow-sm border border-gray-200 dark:border-gray-700 mb-6 flex flex-col md:flex-row md:items-start justify-between gap-4">
         <div>
-          <div className="flex items-center gap-2 mb-2">
+          <div className="flex flex-wrap items-center gap-2 mb-2">
             <span className={`px-2 py-1 text-xs font-medium rounded-md flex items-center gap-1 ${
               poll.type === 'schedule' 
                 ? 'bg-blue-100 text-blue-800 dark:bg-blue-900/30 dark:text-blue-300' 
@@ -165,34 +256,58 @@ export default function PollDetail() {
                 <Users size={12} /> {t('polls.teamShared', 'チーム共有')}
               </span>
             )}
+            {poll.public_id && (
+              <span className="px-2 py-1 text-xs font-medium bg-teal-100 text-teal-800 dark:bg-teal-900/30 dark:text-teal-300 rounded-md flex items-center gap-1">
+                <Globe size={12} /> {t('polls.publicSharedBadge', '外部公開中 (パスワード保護)')}
+              </span>
+            )}
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <h1 className="text-2xl font-bold">{poll.title}</h1>
-          <div className="flex flex-wrap items-center gap-2 mt-3 md:mt-0">
-            {poll.shared_id && (
-              <button 
-                onClick={handleImportVotes}
-                disabled={syncing}
-                className="text-sm font-medium text-emerald-600 bg-emerald-50 hover:bg-emerald-100 dark:text-emerald-400 dark:bg-emerald-900/30 dark:hover:bg-emerald-900/50 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors shrink-0 disabled:opacity-50"
-              >
-                {syncing ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
-                {syncing ? t('polls.importing', '同期中...') : t('polls.importVotes', '回答をインポート')}
-              </button>
-            )}
-            {isCreator && (
-              <button 
-                onClick={() => {
-                  fetchTeams();
-                  setShowShareModal(true);
-                }}
-                className="text-sm font-medium text-indigo-600 bg-indigo-50 hover:bg-indigo-100 dark:text-indigo-400 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors shrink-0"
-              >
-                <Users size={16} />
-                {t('polls.shareToTeam', 'チームに共有')}
-              </button>
-            )}
+            <div className="flex flex-wrap items-center gap-2 mt-2 md:mt-0">
+              {poll.public_id && (
+                <button
+                  onClick={handleSyncPublicVotes}
+                  disabled={syncingPublic}
+                  className="text-sm font-medium text-teal-700 bg-teal-50 hover:bg-teal-100 dark:text-teal-300 dark:bg-teal-900/30 dark:hover:bg-teal-900/50 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors shrink-0 disabled:opacity-50"
+                >
+                  {syncingPublic ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                  {syncingPublic ? t('polls.importing', '同期中...') : t('polls.syncPublicVotes', '外部回答を同期')}
+                </button>
+              )}
+              {isCreator && (
+                <button
+                  onClick={() => setShowPublicModal(true)}
+                  className="text-sm font-medium text-teal-700 bg-teal-50 hover:bg-teal-100 dark:text-teal-300 dark:bg-teal-900/30 dark:hover:bg-teal-900/50 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors shrink-0"
+                >
+                  <Globe size={16} />
+                  {poll.public_id ? t('polls.managePublicLink', '外部公開設定・URL') : t('polls.publishPublicBtn', '外部公開リンク発行')}
+                </button>
+              )}
+              {poll.shared_id && (
+                <button 
+                  onClick={handleImportVotes}
+                  disabled={syncing}
+                  className="text-sm font-medium text-emerald-600 bg-emerald-50 hover:bg-emerald-100 dark:text-emerald-400 dark:bg-emerald-900/30 dark:hover:bg-emerald-900/50 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors shrink-0 disabled:opacity-50"
+                >
+                  {syncing ? <Loader2 size={16} className="animate-spin" /> : <Download size={16} />}
+                  {syncing ? t('polls.importing', '同期中...') : t('polls.importVotes', '回答をインポート')}
+                </button>
+              )}
+              {isCreator && (
+                <button 
+                  onClick={() => {
+                    fetchTeams();
+                    setShowShareModal(true);
+                  }}
+                  className="text-sm font-medium text-indigo-600 bg-indigo-50 hover:bg-indigo-100 dark:text-indigo-400 dark:bg-indigo-900/30 dark:hover:bg-indigo-900/50 px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-colors shrink-0"
+                >
+                  <Users size={16} />
+                  {t('polls.shareToTeam', 'チームに共有')}
+                </button>
+              )}
+            </div>
           </div>
-        </div>
         {poll.description && (
           <p className="mt-2 text-sm whitespace-pre-wrap" style={{ color: 'var(--text-secondary)' }}>{poll.description}</p>
         )}
@@ -249,6 +364,104 @@ export default function PollDetail() {
             <Save size={18} />
             {t('polls.saveResponse', '回答を保存する')}
           </button>
+        </div>
+      )}
+
+      {/* Public Link Modal (GitHub Pages / External Password-Protected Share) */}
+      {showPublicModal && (
+        <div className="modal-overlay" onClick={() => setShowPublicModal(false)}>
+          <div className="modal-content max-w-lg" onClick={e => e.stopPropagation()}>
+            <h2 className="text-xl font-semibold mb-2 flex items-center gap-2">
+              <Globe size={20} className="text-teal-600" />
+              {t('polls.publicModalTitle', '外部公開リンク設定 (パスワード保護)')}
+            </h2>
+            <p className="mb-4 text-sm text-gray-600 dark:text-gray-400">
+              {t('polls.publicModalDesc', 'LabFlowアカウントを持たない外部の人にも、GitHub Pages等の公開URLとパスワードを共有して日程調整に回答してもらえます。')}
+            </p>
+
+            <form onSubmit={handlePublishPublic} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1 flex items-center gap-1">
+                  <Lock size={13} />
+                  {t('polls.publicPasswordLabel', '閲覧・回答用パスワード *')}
+                </label>
+                <input
+                  type="text"
+                  className="input-field w-full"
+                  placeholder={t('polls.publicPasswordPlaceholder', '例: meeting2026')}
+                  value={publicPassword}
+                  onChange={e => setPublicPassword(e.target.value)}
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 dark:text-gray-300 mb-1">
+                  {t('polls.publicBaseUrlLabel', '公開ページのベースURL (GitHub Pages URLなど)')}
+                </label>
+                <input
+                  type="text"
+                  className="input-field w-full text-xs"
+                  placeholder="https://<username>.github.io/<repo>/"
+                  value={publicBaseUrl}
+                  onChange={e => setPublicBaseUrl(e.target.value)}
+                />
+                <p className="text-[11px] text-gray-400 mt-1">
+                  {t('polls.publicBaseUrlHint', '※GitHub PagesにデプロイしたURL、またはローカル確認用の /public-polls を指定します')}
+                </p>
+              </div>
+
+              {poll.public_id && (
+                <div className="p-3.5 rounded-xl bg-teal-50/70 dark:bg-teal-900/20 border border-teal-200 dark:border-teal-800 space-y-2">
+                  <div className="text-xs font-semibold text-teal-800 dark:text-teal-300">
+                    {t('polls.publishedUrlLabel', '発行済み共有URL:')}
+                  </div>
+                  <div className="text-xs font-mono break-all bg-white dark:bg-gray-800 p-2 rounded border border-teal-100 dark:border-teal-800">
+                    {getShareablePublicUrl()}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={handleCopyPublicInvite}
+                      className="btn btn-secondary py-1.5 px-3 text-xs flex items-center gap-1.5"
+                    >
+                      {copiedPublic ? <Check size={14} /> : <Copy size={14} />}
+                      {t('polls.copyPublicInviteBtn', '案内文(URL+パスワード)をコピー')}
+                    </button>
+                    <a
+                      href={`/public-polls?id=${poll.public_id}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="btn btn-secondary py-1.5 px-3 text-xs flex items-center gap-1.5"
+                    >
+                      <ExternalLink size={14} />
+                      {t('polls.openPublicPageBtn', '公開ページを開く')}
+                    </a>
+                    <button
+                      type="button"
+                      onClick={handleUnpublishPublic}
+                      className="ml-auto text-xs text-rose-600 hover:underline"
+                    >
+                      {t('polls.unpublishBtn', '公開を解除')}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex justify-end gap-3 pt-2">
+                <button type="button" className="btn btn-secondary" onClick={() => setShowPublicModal(false)}>
+                  {t('common.close', '閉じる')}
+                </button>
+                <button type="submit" className="btn btn-primary" disabled={publishingPublic || !publicPassword.trim()}>
+                  {publishingPublic
+                    ? t('polls.publishing', '処理中...')
+                    : poll.public_id
+                    ? t('polls.updatePublicBtn', '公開設定・内容を更新')
+                    : t('polls.publishPublicConfirmBtn', 'パスワード付きで公開する')}
+                </button>
+              </div>
+            </form>
+          </div>
         </div>
       )}
 
@@ -917,20 +1130,20 @@ function ScheduleMatrix({ poll, myVote, setMyVote, isCreator, onRefresh, viewMod
 
         {/* Global Attendance Toggle */}
         {viewMode === 'vote' && (
-          <div className="mt-6 p-4 bg-indigo-50/50 dark:bg-indigo-900/10 border border-indigo-100 dark:border-indigo-900/30 rounded-xl flex items-center justify-between">
+          <div className="mt-6 p-4 bg-teal-50/70 dark:bg-teal-950/30 border border-teal-200 dark:border-teal-800/50 rounded-xl flex items-center justify-between">
             <div>
-              <h3 className="font-medium text-indigo-900 dark:text-indigo-300">{t('polls.canAttendQuestion', 'このイベントに参加可能ですか？')}</h3>
-              <p className="text-xs text-indigo-700/70 dark:text-indigo-400/70 mt-1">{t('polls.canAttendDesc', '参加不可を選択すると入力がスキップされます')}</p>
+              <h3 className="font-semibold text-slate-900 dark:text-slate-100">{t('polls.canAttendQuestion', 'このイベントに参加可能ですか？')}</h3>
+              <p className="text-xs text-slate-600 dark:text-slate-400 mt-1">{t('polls.canAttendDesc', '参加不可を選択すると入力がスキップされます')}</p>
             </div>
-            <div className="flex bg-white dark:bg-gray-800 rounded-lg p-1 border border-gray-200 dark:border-gray-700 shadow-sm">
+            <div className="flex bg-white dark:bg-gray-800 rounded-lg p-1 border border-gray-200 dark:border-gray-700">
               <button 
-                className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${canAttend ? 'bg-indigo-600 text-white shadow' : 'text-gray-500 hover:text-gray-700 dark:text-gray-400'}`}
+                className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${canAttend ? 'bg-teal-700 text-white' : 'text-gray-500 hover:text-gray-700 dark:text-gray-400'}`}
                 onClick={() => setMyVote({...myVote, _attendance: true})}
               >
                 {t('polls.canAttend', '参加可能')}
               </button>
               <button 
-                className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${!canAttend ? 'bg-rose-500 text-white shadow' : 'text-gray-500 hover:text-gray-700 dark:text-gray-400'}`}
+                className={`px-4 py-1.5 text-sm font-medium rounded-md transition-colors ${!canAttend ? 'bg-rose-600 text-white' : 'text-gray-500 hover:text-gray-700 dark:text-gray-400'}`}
                 onClick={() => setMyVote({...myVote, _attendance: false})}
               >
                 {t('polls.cannotAttend', '参加不可')}
@@ -1066,6 +1279,39 @@ function ScheduleMatrix({ poll, myVote, setMyVote, isCreator, onRefresh, viewMod
             )}
             </div>
           </div>
+
+          {viewMode === 'vote' && (
+            <div className="px-4 pb-5">
+              <label className="block text-xs font-medium text-gray-500 mb-1">
+                {t('polls.commentOptional', '一言コメント (任意)')}
+              </label>
+              <input
+                type="text"
+                className="input-field w-full text-sm"
+                placeholder={t('polls.commentPlaceholder', '例: 15時以降は別会議のため△です / オンラインなら参加可能です')}
+                value={myVote['_comment'] || ''}
+                onChange={e => setMyVote({ ...myVote, _comment: e.target.value })}
+              />
+            </div>
+          )}
+
+          {viewMode === 'results' && poll.votes?.some((v: any) => v.answers?.['_comment']) && (
+            <div className="px-4 pb-5">
+              <h3 className="text-xs font-semibold text-gray-500 uppercase tracking-wider mb-2">
+                {t('polls.respondentComments', '回答者からのコメント')}
+              </h3>
+              <div className="grid gap-2 sm:grid-cols-2">
+                {poll.votes
+                  .filter((v: any) => v.answers?.['_comment'])
+                  .map((v: any, idx: number) => (
+                    <div key={idx} className="p-3 rounded-lg bg-gray-50 dark:bg-gray-900/50 border border-gray-200 dark:border-gray-700 text-xs">
+                      <div className="font-semibold text-indigo-600 dark:text-indigo-400 mb-0.5">{v.voter_name}</div>
+                      <div className="text-gray-700 dark:text-gray-300 whitespace-pre-wrap">{v.answers['_comment']}</div>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
         </div>
       ) : (
         <div className="p-12 text-center text-gray-500 dark:text-gray-400 bg-gray-50/50 dark:bg-gray-900/20 rounded-b-xl">

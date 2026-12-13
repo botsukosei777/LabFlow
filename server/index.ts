@@ -23,6 +23,9 @@ import quickLinksRoutes from './routes/quickLinks.js';
 import literatureRoutes from './routes/literature.js';
 import customDatabaseRoutes from './routes/customDatabases.js';
 import documentRoutes from './routes/documents.js';
+import manuscriptRoutes from './routes/manuscripts.js';
+import sequenceRoutes from './routes/sequences.js';
+import aiRoutes from './routes/ai.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -71,6 +74,9 @@ app.use('/api/analysis', requireAuth, analysisRoutes);
 app.use('/api/literature', requireAuth, literatureRoutes);
 app.use('/api/custom-databases', requireAuth, customDatabaseRoutes);
 app.use('/api/documents', requireAuth, documentRoutes);
+app.use('/api/manuscripts', requireAuth, manuscriptRoutes);
+app.use('/api/sequences', requireAuth, sequenceRoutes);
+app.use('/api/ai', requireAuth, aiRoutes);
 
 // Backup endpoint
 app.get('/api/backup', requireAuth, async (req, res) => {
