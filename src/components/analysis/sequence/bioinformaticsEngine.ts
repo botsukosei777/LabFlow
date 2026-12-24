@@ -556,45 +556,60 @@ export function findRestrictionSites(
         ? "3' overhang"
         : 'blunt';
 
-    // Forward strand scan (advance lastIndex on zero-width lookahead to prevent infinite loops)
-    const fwdRegex = new RegExp(`(?=(${iupacToRegexPattern(enz.site)}))`, 'g');
-    let m: RegExpExecArray | null;
-    while ((m = fwdRegex.exec(searchSeq)) !== null) {
-      fwdRegex.lastIndex = m.index + 1;
-      if (m.index >= n) break;
-      const pos = m.index + 1; // 1-based
-      const wrapCoord = (c: number) => (isCircular ? ((((c - 1) % n) + n) % n) + 1 : Math.max(1, Math.min(n, c)));
-      rawHits.push({
-        enzyme: enz,
-        position: pos,
-        cutTop: wrapCoord(pos + enz.topCut),
-        cutBottom: wrapCoord(pos + enz.bottomCut),
-        strand: 1,
-        overhangType,
-      });
-    }
+    const wrapCoord = (c: number) =>
+      isCircular ? ((((c - 1) % n) + n) % n) + 1 : Math.max(1, Math.min(n, c));
+
+    const scanPattern = (pattern: string, strand: 1 | -1) => {
+      const upper = pattern.toUpperCase();
+      const isExact = /^[ACGT]+$/.test(upper);
+      if (isExact) {
+        let fromIdx = 0;
+        while (fromIdx < n) {
+          const idx = searchSeq.indexOf(upper, fromIdx);
+          if (idx === -1 || idx >= n) break;
+          fromIdx = idx + 1;
+          const pos = idx + 1; // 1-based
+          const cutTop =
+            strand === 1 ? wrapCoord(pos + enz.topCut) : wrapCoord(pos + siteLen - enz.bottomCut);
+          const cutBottom =
+            strand === 1 ? wrapCoord(pos + enz.bottomCut) : wrapCoord(pos + siteLen - enz.topCut);
+          rawHits.push({
+            enzyme: enz,
+            position: pos,
+            cutTop,
+            cutBottom,
+            strand,
+            overhangType,
+          });
+        }
+      } else {
+        const rx = new RegExp(`(?=(${iupacToRegexPattern(upper)}))`, 'g');
+        let m: RegExpExecArray | null;
+        while ((m = rx.exec(searchSeq)) !== null) {
+          rx.lastIndex = m.index + 1;
+          if (m.index >= n) break;
+          const pos = m.index + 1;
+          const cutTop =
+            strand === 1 ? wrapCoord(pos + enz.topCut) : wrapCoord(pos + siteLen - enz.bottomCut);
+          const cutBottom =
+            strand === 1 ? wrapCoord(pos + enz.bottomCut) : wrapCoord(pos + siteLen - enz.topCut);
+          rawHits.push({
+            enzyme: enz,
+            position: pos,
+            cutTop,
+            cutBottom,
+            strand,
+            overhangType,
+          });
+        }
+      }
+    };
+
+    scanPattern(enz.site, 1);
 
     // Reverse strand scan for non-palindromic enzymes (e.g. BsaI, BbsI, BsmBI, SapI, AarI)
     if (!isPalindromic) {
-      const rcSite = reverseComplementDna(enz.site);
-      const revRegex = new RegExp(`(?=(${iupacToRegexPattern(rcSite)}))`, 'g');
-      while ((m = revRegex.exec(searchSeq)) !== null) {
-        revRegex.lastIndex = m.index + 1;
-        if (m.index >= n) break;
-        const pos = m.index + 1;
-        const wrapCoord = (c: number) => (isCircular ? ((((c - 1) % n) + n) % n) + 1 : Math.max(1, Math.min(n, c)));
-        // On reverse strand, cut occurs upstream of recognition site
-        const cutTop = wrapCoord(pos + siteLen - enz.bottomCut);
-        const cutBottom = wrapCoord(pos + siteLen - enz.topCut);
-        rawHits.push({
-          enzyme: enz,
-          position: pos,
-          cutTop,
-          cutBottom,
-          strand: -1,
-          overhangType,
-        });
-      }
+      scanPattern(reverseComplementDna(enz.site), -1);
     }
   }
 
@@ -963,24 +978,63 @@ export function mapPrimersToDna(
 
     const searchSeq = isCircular ? seq + seq.slice(0, mLen - 1) : seq;
 
+    let cachedTm: number | null = null;
+    const getTm = () => {
+      if (cachedTm === null) cachedTm = calcNearestNeighborTm(bindCandidate);
+      return cachedTm;
+    };
+
+    const maxStart = Math.min(n - 1, searchSeq.length - mLen);
+
     const scanTemplate = (target: string, strand: 1 | -1) => {
-      for (let i = 0; i <= searchSeq.length - mLen; i++) {
-        if (i >= n) break;
+      const MAX_HITS_PER_STRAND = 25;
+      let strandHits = 0;
+
+      // Fast exact-match path when maxMismatches === 0
+      if (maxMismatches === 0) {
+        let fromIdx = 0;
+        while (fromIdx <= maxStart && strandHits < MAX_HITS_PER_STRAND) {
+          const i = searchSeq.indexOf(target, fromIdx);
+          if (i === -1 || i > maxStart) break;
+          fromIdx = i + 1;
+          strandHits++;
+          hits.push({
+            primer,
+            start: i + 1,
+            end: isCircular ? (((i + mLen - 1) % n) + 1) : i + mLen,
+            strand,
+            matchedLength: mLen,
+            mismatches: 0,
+            bindingTm: getTm(),
+          });
+        }
+        return;
+      }
+
+      // 3' terminal 2bp MUST match for productive extension — jump via native indexOf on the 3' anchor (~16x faster)
+      const anchorOffset = strand === 1 ? mLen - 2 : 0;
+      const anchor = target.slice(anchorOffset, anchorOffset + 2);
+      let searchPos = anchorOffset;
+      const maxAnchorPos = maxStart + anchorOffset;
+
+      while (searchPos <= maxAnchorPos && strandHits < MAX_HITS_PER_STRAND) {
+        const hitPos = searchSeq.indexOf(anchor, searchPos);
+        if (hitPos === -1 || hitPos > maxAnchorPos) break;
+        searchPos = hitPos + 1;
+        const i = hitPos - anchorOffset;
+        if (i < 0 || i > maxStart) continue;
+
         let mm = 0;
-        // Require 3' terminal 3 bases to match for productive extension
-        let terminalFail = false;
-        for (let j = 0; j < mLen; j++) {
-          if (searchSeq[i + j] !== target[j]) {
+        const checkStart = strand === 1 ? 0 : 2;
+        const checkEnd = strand === 1 ? mLen - 2 : mLen;
+        for (let j = checkStart; j < checkEnd; j++) {
+          if (searchSeq.charCodeAt(i + j) !== target.charCodeAt(j)) {
             mm++;
-            const distFrom3Prime = strand === 1 ? mLen - 1 - j : j;
-            if (distFrom3Prime < 2) {
-              terminalFail = true;
-              break;
-            }
             if (mm > maxMismatches) break;
           }
         }
-        if (!terminalFail && mm <= maxMismatches) {
+        if (mm <= maxMismatches) {
+          strandHits++;
           const start = i + 1;
           const end = isCircular ? (((i + mLen - 1) % n) + 1) : i + mLen;
           hits.push({
@@ -990,7 +1044,7 @@ export function mapPrimersToDna(
             strand,
             matchedLength: mLen,
             mismatches: mm,
-            bindingTm: calcNearestNeighborTm(bindCandidate),
+            bindingTm: getTm(),
           });
         }
       }
@@ -1274,7 +1328,9 @@ function parseSingleGenBankRecord(recordText: string, fallbackName: string): Par
     let curLabel = '';
     let curNote = '';
     let curColor = '';
+    let curCodonStart: 1 | 2 | 3 = 1;
     let readingLocation = false;
+    let autoCdsTransCount = 0;
 
     const mapGbType = (gbType: string, label: string): { type: AnnotationType; color: string } => {
       const lower = gbType.toLowerCase();
@@ -1317,16 +1373,92 @@ function parseSingleGenBankRecord(recordText: string, fallbackName: string): Par
       const label = curLabel || curType;
       const mapped = mapGbType(curType, label);
       const validHex = /^#[0-9a-fA-F]{6}$/.test(curColor) ? curColor : mapped.color;
+      const isCdsFeature = curType.toLowerCase() === 'cds';
+      const isCircularWrap =
+        topology === 'circular' &&
+        pairs.length === 2 &&
+        pairs[0]!.e === seq.length &&
+        pairs[1]!.s === 1;
+
+      if (isCdsFeature && pairs.length > 1 && !isCircularWrap) {
+        // Multi-exon GenBank CDS (join(...) or complement(join(...))) -> emit coding exons & phase-accurate translations
+        const orderedExons = [...pairs].sort((a, b) => (strand === 1 ? a.s - b.s : b.e - a.e));
+        const initOff = curCodonStart - 1;
+        let cumCdsBp = 0;
+        const shouldAttachTrans = autoCdsTransCount < 24;
+        if (shouldAttachTrans) autoCdsTransCount++;
+
+        orderedExons.forEach((seg, idx) => {
+          const s = Math.max(1, Math.min(seq.length, Math.min(seg.s, seg.e)));
+          const e = Math.max(1, Math.min(seq.length, Math.max(seg.s, seg.e)));
+          const segLen = e - s + 1;
+          annotations.push({
+            id: `gb_${annotations.length + 1}_cds_ex${idx + 1}_${s}_${e}`,
+            name: `${label} (Exon ${idx + 1})`,
+            type: mapped.type,
+            start: s,
+            end: e,
+            strand,
+            color: validHex,
+            notes: curNote || `CDS Exon ${idx + 1}/${orderedExons.length} (${segLen} bp)`,
+          });
+
+          const phaseOffset = idx === 0 ? initOff : (3 - (cumCdsBp % 3)) % 3;
+          const frame = (phaseOffset + 1) as 1 | 2 | 3;
+          const aaOffset = Math.ceil(cumCdsBp / 3);
+          if (shouldAttachTrans && segLen - phaseOffset >= 3) {
+            annotations.push({
+              id: `gb_${annotations.length + 1}_trans_ex${idx + 1}_${s}_${e}`,
+              name: `Translation (${label} Exon ${idx + 1})`,
+              type: 'translation',
+              start: s,
+              end: e,
+              strand,
+              color: '#10B981',
+              translationFrames: [frame],
+              translationAaOffset: aaOffset,
+              notes: `In-frame translation of ${label} Exon ${idx + 1} (Frame ${strand === 1 ? '+' : '-'}${frame}, phase ${phaseOffset})`,
+            });
+          }
+          cumCdsBp += Math.max(0, segLen - (idx === 0 ? initOff : 0));
+        });
+        return;
+      }
+
+      const clampedStart = Math.max(1, Math.min(seq.length, start));
+      const clampedEnd = Math.max(1, Math.min(seq.length, end));
       annotations.push({
         id: `gb_${annotations.length + 1}_${start}_${end}`,
         name: label,
         type: mapped.type,
-        start: Math.max(1, Math.min(seq.length, start)),
-        end: Math.max(1, Math.min(seq.length, end)),
+        start: clampedStart,
+        end: clampedEnd,
         strand,
         color: validHex,
         notes: curNote || undefined,
       });
+
+      if (
+        isCdsFeature &&
+        !isCircularWrap &&
+        clampedEnd >= clampedStart &&
+        clampedEnd - clampedStart + 1 - (curCodonStart - 1) >= 3 &&
+        autoCdsTransCount < 24
+      ) {
+        autoCdsTransCount++;
+        annotations.push({
+          id: `gb_${annotations.length + 1}_trans_${clampedStart}_${clampedEnd}`,
+          name: `Translation (${label})`,
+          type: 'translation',
+          start: clampedStart,
+          end: clampedEnd,
+          strand,
+          color: '#10B981',
+          translationFrames: [curCodonStart],
+          translationAaOffset: 0,
+          notes: `In-frame translation of ${label} (Frame ${strand === 1 ? '+' : '-'}${curCodonStart})`,
+        });
+      }
     };
 
     for (const line of lines) {
@@ -1338,6 +1470,7 @@ function parseSingleGenBankRecord(recordText: string, fallbackName: string): Par
         curLabel = '';
         curNote = '';
         curColor = '';
+        curCodonStart = 1;
         readingLocation = curLoc.includes('(') && !curLoc.endsWith(')');
       } else if (curType) {
         const trimmedLine = line.trim();
@@ -1357,6 +1490,9 @@ function parseSingleGenBankRecord(recordText: string, fallbackName: string): Par
 
         const colorMatch = trimmedLine.match(/^\/(?:ApEinfo_fwdcolor|color)="?(#[0-9a-fA-F]{6})"?/);
         if (colorMatch && !curColor) curColor = colorMatch[1]!;
+
+        const codonStartMatch = trimmedLine.match(/^\/codon_start=([123])/);
+        if (codonStartMatch) curCodonStart = Number(codonStartMatch[1]) as 1 | 2 | 3;
       }
     }
     flushFeat();
@@ -1454,6 +1590,227 @@ export function parseSequenceFileText(
   };
 }
 
+/**
+ * Generates splice-phase-aware `translation` annotations for existing `cds` annotations on a DNA sequence.
+ * Automatically preserves reading-frame continuity across multi-exon CDS features (e.g. Ensembl `CDS Exon 1..N`).
+ * If no `cds` annotations exist, falls back to `Exon` annotations and attaches 3-frame translation tracks (`[1, 2, 3]`)
+ * so coding frames can be inspected immediately even on transcripts lacking official Ensembl CDS coordinates.
+ */
+export function generateCdsTranslationAnnotations(
+  annotations: SeqAnnotation[],
+  seqLength: number
+): SeqAnnotation[] {
+  if (seqLength < 3 || !Array.isArray(annotations) || annotations.length === 0) return [];
+
+  const existingTransKeys = new Set(
+    annotations
+      .filter(a => a.type === 'translation')
+      .map(a => `${Math.min(a.start, a.end)}:${Math.max(a.start, a.end)}:${a.strand}`)
+  );
+
+  const cdsAnns = annotations.filter(a => a.type === 'cds' && a.end >= a.start);
+  const created: SeqAnnotation[] = [];
+  const now = Date.now();
+
+  if (cdsAnns.length === 0) {
+    // Fallback: attach 3-frame translation tracks to Exon annotations when CDS is absent
+    const exonAnns = annotations
+      .filter(
+        a =>
+          a.end >= a.start &&
+          a.type !== 'translation' &&
+          (/^ens_(?:cdna_)?exon_\d+$/i.test(a.id) || /\bexon\s*\d*/i.test(a.name))
+      )
+      .sort((a, b) => a.start - b.start);
+
+    exonAnns.forEach((ex, idx) => {
+      const s = Math.max(1, Math.min(seqLength, ex.start));
+      const e = Math.max(1, Math.min(seqLength, ex.end));
+      const key = `${s}:${e}:${ex.strand}`;
+      if (e - s + 1 >= 3 && !existingTransKeys.has(key)) {
+        existingTransKeys.add(key);
+        created.push({
+          id: `trans_exon_${now}_${idx + 1}`,
+          name: `Translation (${ex.name})`,
+          type: 'translation',
+          start: s,
+          end: e,
+          strand: ex.strand,
+          color: '#10B981',
+          translationFrames: [1, 2, 3],
+          notes: `3-frame translation of ${ex.name} (no official CDS coordinates; toggle frames in Features tab)`,
+        });
+      }
+    });
+    return created;
+  }
+
+  // Detect Ensembl/GenBank multi-exon CDS segments so cumulative splice phase is preserved
+  const isExonSegment = (a: SeqAnnotation) =>
+    /^ens_cds_\d+$/i.test(a.id) || /\bExon\s*\d+/i.test(a.name);
+
+  const exonSegments = cdsAnns.filter(isExonSegment);
+  const standaloneCds = cdsAnns.filter(a => !isExonSegment(a));
+
+  // Group multi-exon CDS by strand and sort in 5' -> 3' transcriptional order
+  for (const strand of [1, -1] as const) {
+    const segs = exonSegments
+      .filter(a => a.strand === strand)
+      .sort((a, b) => (strand === 1 ? a.start - b.start : b.end - a.end));
+    let cumCdsBp = 0;
+    segs.forEach((seg, idx) => {
+      const s = Math.max(1, Math.min(seqLength, seg.start));
+      const e = Math.max(1, Math.min(seqLength, seg.end));
+      const segLen = e - s + 1;
+      const phaseOffset = (3 - (cumCdsBp % 3)) % 3;
+      const frame = (phaseOffset + 1) as 1 | 2 | 3;
+      const aaOffset = Math.ceil(cumCdsBp / 3);
+      const key = `${s}:${e}:${strand}`;
+      if (segLen - phaseOffset >= 3 && !existingTransKeys.has(key)) {
+        existingTransKeys.add(key);
+        const exonMatch = seg.name.match(/Exon\s*(\d+)/i) || seg.notes?.match(/Exon\s*(\d+)/i);
+        const exonLabel = exonMatch ? `Exon ${exonMatch[1]}` : `Exon ${idx + 1}`;
+        const fullCodons = Math.floor((segLen - phaseOffset) / 3);
+        created.push({
+          id: `trans_cds_${now}_${strand === 1 ? 'f' : 'r'}_${idx + 1}`,
+          name: `Translation (${exonLabel})`,
+          type: 'translation',
+          start: s,
+          end: e,
+          strand,
+          color: '#10B981',
+          translationFrames: [frame],
+          translationAaOffset: aaOffset,
+          notes: `In-frame translation of ${exonLabel} (Frame ${strand === 1 ? '+' : '-'}${frame}, phase ${phaseOffset}, AA #${aaOffset + 1}–${aaOffset + fullCodons})`,
+        });
+      }
+      cumCdsBp += segLen;
+    });
+  }
+
+  // Standalone single-block CDS features (e.g., cDNA CDS, plasmid CDS)
+  standaloneCds.forEach((cds, idx) => {
+    const s = Math.max(1, Math.min(seqLength, cds.start));
+    const e = Math.max(1, Math.min(seqLength, cds.end));
+    const key = `${s}:${e}:${cds.strand}`;
+    if (e - s + 1 >= 3 && !existingTransKeys.has(key)) {
+      existingTransKeys.add(key);
+      const cleanName = cds.name.replace(/^CDS\s*\((.+)\)$/i, '$1').trim() || cds.name;
+      created.push({
+        id: `trans_cds_${now}_s_${idx + 1}`,
+        name: `Translation (${cleanName})`,
+        type: 'translation',
+        start: s,
+        end: e,
+        strand: cds.strand,
+        color: '#10B981',
+        translationFrames: [1],
+        translationAaOffset: 0,
+        notes: `In-frame translation of ${cds.name} (Frame ${cds.strand === 1 ? '+' : '-'}1, ${Math.floor((e - s + 1) / 3)} codons)`,
+      });
+    }
+  });
+
+  return created;
+}
+
+/**
+ * Reconstructs the full translated protein sequence across all coding CDS exons or `translation` annotations
+ * on a DNA sequence, ready for one-click NCBI BLASTp.
+ * - If `cds` annotations exist: splices coding exons in 5'->3' order first so split junction codons are 100% preserved.
+ * - Otherwise if `translation` annotations exist: translates each exon using its active reading frame
+ *   (or the cleanest stop-free frame if multiple frames are toggled on) and concatenates them in 5'->3' order.
+ */
+export function extractFullExonTranslation(
+  sequence: string,
+  annotations: SeqAnnotation[],
+  isCircular = false
+): {
+  protein: string;
+  exonCount: number;
+  sourceKind: 'cds' | 'translation';
+  summary: string;
+} | null {
+  if (!sequence || !Array.isArray(annotations) || annotations.length === 0) return null;
+
+  const pickBestFrame = (dnaOriented: string, candidateFrames: Array<1 | 2 | 3>): { frame: 1 | 2 | 3; aa: string } => {
+    const frames: Array<1 | 2 | 3> = candidateFrames.length > 0 ? candidateFrames : [1, 2, 3];
+    if (frames.length === 1) {
+      return { frame: frames[0]!, aa: translateDna(dnaOriented, frames[0]!) };
+    }
+    let best = { frame: frames[0]!, aa: translateDna(dnaOriented, frames[0]!), stops: Infinity, longestOrf: -1 };
+    for (const f of frames) {
+      const aa = translateDna(dnaOriented, f);
+      const trimmed = aa.replace(/\*+$/, '');
+      const stops = (trimmed.match(/\*/g) || []).length;
+      const longestOrf = trimmed
+        .split('*')
+        .reduce((mx, seg) => Math.max(mx, seg.replace(/X/g, '').length), 0);
+      if (stops < best.stops || (stops === best.stops && longestOrf > best.longestOrf)) {
+        best = { frame: f, aa, stops, longestOrf };
+      }
+    }
+    return { frame: best.frame, aa: best.aa };
+  };
+
+  // Priority 1: Official CDS annotations (splice DNA first -> exact junction codons!)
+  const cdsAnns = annotations.filter(a => a.type === 'cds' && a.end >= a.start);
+  if (cdsAnns.length > 0) {
+    const fwd = cdsAnns.filter(a => a.strand === 1);
+    const rev = cdsAnns.filter(a => a.strand === -1);
+    const strand: 1 | -1 = fwd.length >= rev.length ? 1 : -1;
+    const ordered = (strand === 1 ? fwd : rev).sort((a, b) =>
+      strand === 1 ? a.start - b.start : b.end - a.end
+    );
+    const splicedDna = ordered
+      .map(seg => {
+        const sub = extractSubsequence(sequence, seg.start, seg.end, isCircular);
+        return strand === 1 ? sub : reverseComplementDna(sub);
+      })
+      .join('');
+    const protein = translateDna(splicedDna, 1).replace(/\*+$/, '').replace(/X+$/, '');
+    if (protein.replace(/\*/g, '').length >= 6) {
+      return {
+        protein,
+        exonCount: ordered.length,
+        sourceKind: 'cds',
+        summary: `Spliced CDS (${ordered.length} exon${ordered.length > 1 ? 's' : ''}, ${protein.length} aa)`,
+      };
+    }
+  }
+
+  // Priority 2: Translation annotations (e.g. Exon-only genes with 1-frame or 3-frame translation tracks)
+  const transAnns = annotations.filter(a => a.type === 'translation' && a.end >= a.start);
+  if (transAnns.length > 0) {
+    const fwd = transAnns.filter(a => a.strand === 1);
+    const rev = transAnns.filter(a => a.strand === -1);
+    const strand: 1 | -1 = fwd.length >= rev.length ? 1 : -1;
+    const ordered = (strand === 1 ? fwd : rev).sort((a, b) =>
+      strand === 1 ? a.start - b.start : b.end - a.end
+    );
+    const pieces: string[] = [];
+    const usedFrames: string[] = [];
+    for (const ann of ordered) {
+      const sub = extractSubsequence(sequence, ann.start, ann.end, isCircular);
+      const oriented = strand === 1 ? sub : reverseComplementDna(sub);
+      const picked = pickBestFrame(oriented, ann.translationFrames || [1, 2, 3]);
+      pieces.push(picked.aa.replace(/\*+$/, ''));
+      usedFrames.push(`${strand === 1 ? '+' : '-'}${picked.frame}`);
+    }
+    const protein = pieces.join('').replace(/\*+$/, '').replace(/X+$/, '');
+    if (protein.replace(/\*/g, '').length >= 6) {
+      return {
+        protein,
+        exonCount: ordered.length,
+        sourceKind: 'translation',
+        summary: `Exon Translations (${ordered.length} exon${ordered.length > 1 ? 's' : ''}, frames ${usedFrames.slice(0, 6).join(',')}${usedFrames.length > 6 ? '…' : ''}, ${protein.length} aa)`,
+      };
+    }
+  }
+
+  return null;
+}
+
 export function exportToFasta(name: string, description: string, sequence: string): string {
   const header = `>${name.replace(/\s+/g, '_')}${description ? ' ' + description : ''}`;
   const lines: string[] = [header];
@@ -1516,6 +1873,524 @@ export function exportToGenBank(seqObj: {
   }
   lines.push('//');
   return lines.join('\n') + '\n';
+}
+
+export interface EnsemblGenomicContext {
+  isEnsembl: boolean;
+  server?: 'ensembl' | 'ensemblgenomes';
+  seqMode?: string;
+  geneId: string;
+  transcriptId: string;
+  proteinId?: string;
+  geneSymbol: string;
+  biotype: string;
+  species: string;
+  assembly: string;
+  seqRegion: string;
+  regionStart: number;
+  regionEnd: number;
+  strand: 1 | -1;
+  canMapLocalToGenomic: boolean;
+  lengthMismatch: boolean;
+}
+
+export function parseEnsemblGenomicContext(
+  metadata: Record<string, any> | undefined | null,
+  seqLength: number
+): EnsemblGenomicContext | null {
+  if (!metadata || typeof metadata !== 'object') return null;
+
+  const isEnsembl =
+    metadata.source === 'ensembl' ||
+    Boolean(metadata.ensembl_gene_id) ||
+    Boolean(metadata.ensembl_transcript_id);
+
+  let seqRegion = String(metadata.seq_region_name || metadata.chr || '').trim();
+  let regionStart = Number(metadata.region_start ?? metadata.start ?? NaN);
+  let regionEnd = Number(metadata.region_end ?? metadata.end ?? NaN);
+  let strand: 1 | -1 = Number(metadata.strand) === -1 ? -1 : 1;
+
+  // Fallback parser for existing DB records that stored `genomic_location: "1A:509,033,754-509,035,033 (-)"`
+  if ((!seqRegion || !Number.isFinite(regionStart) || !Number.isFinite(regionEnd)) && typeof metadata.genomic_location === 'string') {
+    const m = metadata.genomic_location.trim().match(/^(.+):([\d,]+)-([\d,]+)\s*(?:\(([+-])\))?$/);
+    if (m) {
+      if (!seqRegion) seqRegion = m[1]!.trim();
+      const s = Number(m[2]!.replace(/,/g, ''));
+      const e = Number(m[3]!.replace(/,/g, ''));
+      if (Number.isFinite(s) && Number.isFinite(e) && s >= 1 && e >= s) {
+        regionStart = s;
+        regionEnd = e;
+      }
+      if (m[4] === '-') strand = -1;
+      else if (m[4] === '+') strand = 1;
+    }
+  }
+
+  const hasCoords = Boolean(seqRegion && Number.isFinite(regionStart) && Number.isFinite(regionEnd) && regionStart >= 1 && regionEnd >= regionStart);
+  if (!isEnsembl && !hasCoords) return null;
+
+  const seqMode = String(metadata.seq_mode || (metadata.source === 'genome_browser' ? 'genomic' : '')).toLowerCase();
+  const isGenomicSlice = seqMode === 'genomic' || metadata.source === 'genome_browser';
+  const expectedSpan = hasCoords ? regionEnd - regionStart + 1 : 0;
+  const lengthMismatch = isGenomicSlice && hasCoords && seqLength > 0 && expectedSpan !== seqLength;
+
+  return {
+    isEnsembl,
+    server: metadata.server === 'ensemblgenomes' ? 'ensemblgenomes' : metadata.server === 'ensembl' ? 'ensembl' : undefined,
+    seqMode: seqMode || undefined,
+    geneId: String(metadata.ensembl_gene_id || '').trim(),
+    transcriptId: String(metadata.ensembl_transcript_id || '').trim(),
+    proteinId: metadata.ensembl_protein_id ? String(metadata.ensembl_protein_id).trim() : undefined,
+    geneSymbol: String(metadata.gene_symbol || metadata.ensembl_gene_id || '').trim(),
+    biotype: String(metadata.biotype || 'protein_coding').trim(),
+    species: String(metadata.species || '').trim(),
+    assembly: String(metadata.assembly || '').trim(),
+    seqRegion,
+    regionStart: hasCoords ? regionStart : 1,
+    regionEnd: hasCoords ? regionEnd : Math.max(1, seqLength),
+    strand,
+    canMapLocalToGenomic: isGenomicSlice && hasCoords,
+    lengthMismatch,
+  };
+}
+
+function escapeGff3AttrValue(raw: string): string {
+  return String(raw || '')
+    .replace(/%/g, '%25')
+    .replace(/;/g, '%3B')
+    .replace(/=/g, '%3D')
+    .replace(/&/g, '%26')
+    .replace(/,/g, '%2C')
+    .replace(/\t/g, '%09')
+    .replace(/\r/g, '')
+    .replace(/\n/g, '%0A');
+}
+
+function sanitizeGff3SeqIdClient(raw: string): string {
+  return (
+    String(raw || 'seq1')
+      .trim()
+      .replace(/\s+/g, '_')
+      .replace(/[^a-zA-Z0-9.:^*$@!+_?-|]/g, '_') || 'seq1'
+  );
+}
+
+export interface Gff3ExportOptions {
+  coordinateMode?: 'genomic' | 'local';
+  customSeqId?: string;
+  includeFlanksAndCustom?: boolean;
+  includeFasta?: boolean;
+}
+
+export interface Gff3ExportResult {
+  filename: string;
+  gff3: string;
+  seqId: string;
+  coordinateMode: 'genomic' | 'local';
+  start: number;
+  end: number;
+  summary: {
+    genes: number;
+    transcripts: number;
+    exons: number;
+    cds: number;
+    utrs: number;
+    other: number;
+  };
+}
+
+/**
+ * Generates a standards-compliant GFF3 v3 file from a LabFlow DNA sequence + its annotations
+ * (supporting both chromosomal genomic coordinates for Ensembl imports and local 1..N sequence coordinates).
+ */
+export function exportToGff3(
+  seqObj: {
+    name: string;
+    description: string;
+    sequence: string;
+    annotations: SeqAnnotation[];
+    metadata?: Record<string, any>;
+  },
+  options: Gff3ExportOptions = {}
+): Gff3ExportResult {
+  const cleanSeq = cleanDna(seqObj.sequence);
+  const seqLen = cleanSeq.length;
+  const ctx = parseEnsemblGenomicContext(seqObj.metadata, seqLen);
+
+  const useGenomic = options.coordinateMode === 'genomic' && Boolean(ctx?.canMapLocalToGenomic);
+  const coordinateMode: 'genomic' | 'local' = useGenomic ? 'genomic' : 'local';
+
+  const defaultSeqId = useGenomic
+    ? ctx!.seqRegion
+    : (ctx?.geneSymbol || ctx?.geneId || seqObj.name || 'LabFlow_Seq').replace(/\s+/g, '_').slice(0, 64);
+  const seqId = sanitizeGff3SeqIdClient(options.customSeqId?.trim() || defaultSeqId);
+  const sourceCol = ctx?.isEnsembl
+    ? ctx.server === 'ensemblgenomes'
+      ? 'Ensembl_Plants'
+      : 'Ensembl'
+    : 'LabFlow';
+
+  const includeFlanksAndCustom = options.includeFlanksAndCustom !== false;
+  const includeFasta = Boolean(options.includeFasta) && coordinateMode === 'local' && seqLen > 0;
+
+  // Map a 1-based local interval [localStart..localEnd] & local strand to output coordinates
+  const mapCoords = (
+    localStart: number,
+    localEnd: number,
+    localStrand: 1 | -1
+  ): { start: number; end: number; strand: '+' | '-' } => {
+    const lo = Math.max(1, Math.min(localStart, localEnd));
+    const hi = Math.min(Math.max(1, seqLen), Math.max(localStart, localEnd));
+    if (!useGenomic || !ctx) {
+      return { start: lo, end: hi, strand: localStrand === -1 ? '-' : '+' };
+    }
+    if (ctx.strand === 1) {
+      return {
+        start: ctx.regionStart + lo - 1,
+        end: ctx.regionStart + hi - 1,
+        strand: localStrand === -1 ? '-' : '+',
+      };
+    }
+    // Reverse-strand Ensembl genomic sequence: local pos 1 corresponds to ctx.regionEnd
+    return {
+      start: ctx.regionEnd - hi + 1,
+      end: ctx.regionEnd - lo + 1,
+      strand: localStrand === -1 ? '+' : '-',
+    };
+  };
+
+  // Partition annotations (skip display-only `translation` tracks since GFF3 encodes translation via CDS + phase)
+  const validAnns = (seqObj.annotations || []).filter(
+    a => a && a.type !== 'translation' && Number.isFinite(a.start) && Number.isFinite(a.end) && a.end >= a.start
+  );
+
+  const isExonAnn = (a: SeqAnnotation) =>
+    /^ens_(?:cdna_)?exon_\d+$/i.test(a.id) ||
+    (a.type === 'misc' && /^exon\s*\d+/i.test(a.name.trim()));
+  const isUtr5Ann = (a: SeqAnnotation) =>
+    a.type === 'utr' && (/utr5/i.test(a.id) || /5['′]?\s*utr/i.test(a.name));
+  const isUtr3Ann = (a: SeqAnnotation) =>
+    a.type === 'utr' && (/utr3/i.test(a.id) || /3['′]?\s*utr/i.test(a.name));
+  const isCdsAnn = (a: SeqAnnotation) => a.type === 'cds';
+  const isFlankAnn = (a: SeqAnnotation) =>
+    a.id === 'ens_promoter_5p' || a.id === 'ens_flank_3p';
+
+  const exonAnns = validAnns.filter(isExonAnn);
+  const cdsAnns = validAnns.filter(isCdsAnn);
+  const utr5Anns = validAnns.filter(isUtr5Ann);
+  const utr3Anns = validAnns.filter(isUtr3Ann);
+  const genePartSet = new Set([...exonAnns, ...cdsAnns, ...utr5Anns, ...utr3Anns]);
+  const otherAnns = validAnns.filter(a => !genePartSet.has(a));
+
+  const geneParts = [...exonAnns, ...cdsAnns, ...utr5Anns, ...utr3Anns];
+  const hasGeneStructure = geneParts.length > 0;
+
+  const geneId = ctx?.geneId || sanitizeGff3SeqIdClient(seqObj.name).slice(0, 48);
+  const geneSymbol = ctx?.geneSymbol || seqObj.name || geneId;
+  const txId = ctx?.transcriptId || `${geneId}.1`;
+  const proteinId = ctx?.proteinId || `${txId}.p1`;
+  const geneStrandChar: '+' | '-' = useGenomic && ctx ? (ctx.strand === -1 ? '-' : '+') : '+';
+
+  interface EmittedRow {
+    start: number;
+    end: number;
+    order: number;
+    line: string;
+  }
+
+  const rows: EmittedRow[] = [];
+  let minCoord = Infinity;
+  let maxCoord = -Infinity;
+  const trackSpan = (s: number, e: number) => {
+    if (s < minCoord) minCoord = s;
+    if (e > maxCoord) maxCoord = e;
+  };
+
+  let geneCount = 0;
+  let txCount = 0;
+  let exonCount = 0;
+  let cdsCount = 0;
+  let utrCount = 0;
+  let otherCount = 0;
+
+  if (hasGeneStructure) {
+    const mappedParts = geneParts.map(a => mapCoords(a.start, a.end, a.strand));
+    const gStart = Math.min(...mappedParts.map(m => m.start));
+    const gEnd = Math.max(...mappedParts.map(m => m.end));
+    trackSpan(gStart, gEnd);
+
+    geneCount = 1;
+    txCount = 1;
+    const txType = cdsAnns.length > 0 || ctx?.biotype === 'protein_coding' ? 'mRNA' : 'transcript';
+
+    const geneAttrs = [
+      `ID=gene:${escapeGff3AttrValue(geneId)}`,
+      `Name=${escapeGff3AttrValue(geneSymbol)}`,
+      ctx?.geneId ? `gene_id=${escapeGff3AttrValue(ctx.geneId)}` : '',
+      ctx?.biotype ? `biotype=${escapeGff3AttrValue(ctx.biotype)}` : '',
+      seqObj.description ? `description=${escapeGff3AttrValue(seqObj.description.slice(0, 240))}` : '',
+    ]
+      .filter(Boolean)
+      .join(';');
+
+    rows.push({
+      start: gStart,
+      end: gEnd,
+      order: 0,
+      line: [seqId, sourceCol, 'gene', String(gStart), String(gEnd), '.', geneStrandChar, '.', geneAttrs].join('\t'),
+    });
+
+    const txAttrs = [
+      `ID=transcript:${escapeGff3AttrValue(txId)}`,
+      `Parent=gene:${escapeGff3AttrValue(geneId)}`,
+      `Name=${escapeGff3AttrValue(txId)}`,
+      ctx?.transcriptId ? `transcript_id=${escapeGff3AttrValue(ctx.transcriptId)}` : '',
+    ]
+      .filter(Boolean)
+      .join(';');
+
+    rows.push({
+      start: gStart,
+      end: gEnd,
+      order: 1,
+      line: [seqId, sourceCol, txType, String(gStart), String(gEnd), '.', geneStrandChar, '.', txAttrs].join('\t'),
+    });
+
+    // Exons (ordered in 5' -> 3' local order for rank)
+    const sortedExons = [...exonAnns].sort((a, b) => a.start - b.start);
+    sortedExons.forEach((ex, idx) => {
+      const m = mapCoords(ex.start, ex.end, ex.strand);
+      trackSpan(m.start, m.end);
+      exonCount++;
+      const rank = idx + 1;
+      const exIdMatch = ex.notes?.match(/^(\S+)/);
+      const exonId =
+        exIdMatch && !/^Exon$/i.test(exIdMatch[1]!) && !/^Spliced$/i.test(exIdMatch[1]!)
+          ? exIdMatch[1]!
+          : `${txId}.exon${rank}`;
+      const attrs = [
+        `ID=exon:${escapeGff3AttrValue(exonId)}`,
+        `Parent=transcript:${escapeGff3AttrValue(txId)}`,
+        `Name=${escapeGff3AttrValue(ex.name)}`,
+        `rank=${rank}`,
+      ].join(';');
+      rows.push({
+        start: m.start,
+        end: m.end,
+        order: 2,
+        line: [seqId, sourceCol, 'exon', String(m.start), String(m.end), '.', m.strand, '.', attrs].join('\t'),
+      });
+    });
+
+    // 5' UTR
+    const sortedUtr5 = [...utr5Anns].sort((a, b) => a.start - b.start);
+    sortedUtr5.forEach((u, idx) => {
+      const m = mapCoords(u.start, u.end, u.strand);
+      trackSpan(m.start, m.end);
+      utrCount++;
+      const attrs = [
+        `ID=utr5:${escapeGff3AttrValue(txId)}:${idx + 1}`,
+        `Parent=transcript:${escapeGff3AttrValue(txId)}`,
+      ].join(';');
+      rows.push({
+        start: m.start,
+        end: m.end,
+        order: 3,
+        line: [seqId, sourceCol, 'five_prime_UTR', String(m.start), String(m.end), '.', m.strand, '.', attrs].join('\t'),
+      });
+    });
+
+    // CDS segments with exact GFF3 phase (0/1/2) in 5' -> 3' transcriptional order
+    const sortedCds = [...cdsAnns].sort((a, b) => a.start - b.start);
+    let cumCdsBp = 0;
+    sortedCds.forEach(c => {
+      const m = mapCoords(c.start, c.end, c.strand);
+      trackSpan(m.start, m.end);
+      const phase = (3 - (cumCdsBp % 3)) % 3;
+      cdsCount++;
+      const attrs = [
+        `ID=CDS:${escapeGff3AttrValue(proteinId)}`,
+        `Parent=transcript:${escapeGff3AttrValue(txId)}`,
+        `protein_id=${escapeGff3AttrValue(proteinId)}`,
+      ].join(';');
+      rows.push({
+        start: m.start,
+        end: m.end,
+        order: 4,
+        line: [seqId, sourceCol, 'CDS', String(m.start), String(m.end), '.', m.strand, String(phase), attrs].join('\t'),
+      });
+      cumCdsBp += m.end - m.start + 1;
+    });
+
+    // 3' UTR
+    const sortedUtr3 = [...utr3Anns].sort((a, b) => a.start - b.start);
+    sortedUtr3.forEach((u, idx) => {
+      const m = mapCoords(u.start, u.end, u.strand);
+      trackSpan(m.start, m.end);
+      utrCount++;
+      const attrs = [
+        `ID=utr3:${escapeGff3AttrValue(txId)}:${idx + 1}`,
+        `Parent=transcript:${escapeGff3AttrValue(txId)}`,
+      ].join(';');
+      rows.push({
+        start: m.start,
+        end: m.end,
+        order: 5,
+        line: [seqId, sourceCol, 'three_prime_UTR', String(m.start), String(m.end), '.', m.strand, '.', attrs].join('\t'),
+      });
+    });
+  }
+
+  // Other / custom / promoter / flank annotations
+  if (includeFlanksAndCustom || !hasGeneStructure) {
+    const typeToSofa = (t: SeqAnnotation['type']): string => {
+      switch (t) {
+        case 'promoter':
+          return 'promoter';
+        case 'terminator':
+          return 'terminator';
+        case 'ori':
+          return 'origin_of_replication';
+        case 'primer':
+          return 'primer_binding_site';
+        case 'utr':
+          return 'UTR';
+        case 'resistance':
+        case 'tag':
+          return 'region';
+        default:
+          return 'misc_feature';
+      }
+    };
+
+    otherAnns.forEach((ann, idx) => {
+      if (!includeFlanksAndCustom && isFlankAnn(ann)) return;
+      const m = mapCoords(ann.start, ann.end, ann.strand);
+      trackSpan(m.start, m.end);
+      otherCount++;
+      const sofaType = typeToSofa(ann.type);
+      const attrs = [
+        `ID=${escapeGff3AttrValue(ann.id || `feat_${idx + 1}`)}`,
+        `Name=${escapeGff3AttrValue(ann.name)}`,
+        ann.notes ? `Note=${escapeGff3AttrValue(ann.notes)}` : '',
+      ]
+        .filter(Boolean)
+        .join(';');
+      rows.push({
+        start: m.start,
+        end: m.end,
+        order: 6,
+        line: [seqId, 'LabFlow', sofaType, String(m.start), String(m.end), '.', m.strand, '.', attrs].join('\t'),
+      });
+    });
+  }
+
+  // Keep parent gene/mRNA first, then child features sorted by genomic start ascending
+  const parentRows = rows.filter(r => r.order <= 1).sort((a, b) => a.order - b.order);
+  const childRows = rows.filter(r => r.order > 1).sort((a, b) => a.start - b.start || a.order - b.order || a.end - b.end);
+
+  const regionStart = Number.isFinite(minCoord)
+    ? minCoord
+    : useGenomic && ctx
+    ? ctx.regionStart
+    : 1;
+  const regionEnd = Number.isFinite(maxCoord)
+    ? maxCoord
+    : useGenomic && ctx
+    ? ctx.regionEnd
+    : Math.max(1, seqLen);
+
+  const headerLines = [
+    '##gff-version 3',
+    `##sequence-region ${seqId} ${regionStart} ${regionEnd}`,
+    `# Generated by LabFlow (${coordinateMode === 'genomic' ? 'Genomic chromosomal coordinates' : 'Local sequence coordinates'})`,
+  ];
+  if (ctx?.isEnsembl) {
+    headerLines.push(
+      `# Source: ${sourceCol} | Gene: ${geneSymbol} (${geneId}) | Transcript: ${txId}${ctx.species ? ` | Species: ${ctx.species}` : ''}${ctx.assembly ? ` (${ctx.assembly})` : ''}`
+    );
+  }
+
+  const outLines = [
+    ...headerLines,
+    ...parentRows.map(r => r.line),
+    ...childRows.map(r => r.line),
+  ];
+
+  if (includeFasta && cleanSeq.length > 0) {
+    outLines.push('##FASTA');
+    outLines.push(`>${seqId}${seqObj.description ? ' ' + seqObj.description : ''}`);
+    for (let i = 0; i < cleanSeq.length; i += 70) {
+      outLines.push(cleanSeq.slice(i, i + 70));
+    }
+  }
+
+  const baseName = (
+    ctx?.geneSymbol && ctx?.geneId && ctx.geneSymbol !== ctx.geneId
+      ? `${ctx.geneSymbol}_${ctx.geneId}`
+      : ctx?.geneId || seqObj.name || 'annotation'
+  )
+    .replace(/[^a-zA-Z0-9._-]+/g, '_')
+    .slice(0, 80);
+
+  return {
+    filename: `${baseName}.gff3`,
+    gff3: outLines.join('\n') + '\n',
+    seqId,
+    coordinateMode,
+    start: regionStart,
+    end: regionEnd,
+    summary: {
+      genes: geneCount,
+      transcripts: txCount,
+      exons: exonCount,
+      cds: cdsCount,
+      utrs: utrCount,
+      other: otherCount,
+    },
+  };
+}
+
+/**
+ * Saves text content as a file — uses native Save File Picker when supported (Chrome/Edge)
+ * so the user can choose any target folder directly, falling back to browser download.
+ */
+export async function saveTextFileToDisk(
+  content: string,
+  suggestedName: string,
+  extension = '.gff3',
+  description = 'GFF3 Annotation File'
+): Promise<'picker' | 'download' | 'cancelled'> {
+  const win = window as any;
+  if (typeof win.showSaveFilePicker === 'function') {
+    try {
+      const handle = await win.showSaveFilePicker({
+        suggestedName,
+        types: [
+          {
+            description,
+            accept: { 'text/plain': [extension] },
+          },
+        ],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(content);
+      await writable.close();
+      return 'picker';
+    } catch (err: any) {
+      if (err?.name === 'AbortError') return 'cancelled';
+      // Fall through to standard anchor download if picker is blocked or unavailable
+    }
+  }
+
+  const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = suggestedName;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return 'download';
 }
 
 // ─── 9. Sanger Sequencing ABIF (.ab1) Binary Parser ─────────────────────────

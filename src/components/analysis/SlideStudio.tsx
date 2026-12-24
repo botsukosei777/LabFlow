@@ -48,7 +48,8 @@ import {
   Minimize2,
   ZoomIn,
   ZoomOut,
-  Maximize
+  Maximize,
+  BarChart3
 } from 'lucide-react';
 import {
   BIO_ASSETS,
@@ -490,7 +491,20 @@ export function getElementSvgString(
   return innerMarkup.trim();
 }
 
-export default function SlideStudio() {
+export interface SlideStudioProps {
+  pendingInsertedGraph?: {
+    nonce: number;
+    dataUrl: string;
+    aspect: number;
+    title?: string;
+  } | null;
+  onOpenGraphStudio?: () => void;
+}
+
+export default function SlideStudio({
+  pendingInsertedGraph,
+  onOpenGraphStudio,
+}: SlideStudioProps = {}) {
   const { t, i18n } = useTranslation();
   const isEn = !i18n.language?.startsWith('ja');
   const [slides, setSlides] = useState<Slide[]>([
@@ -969,6 +983,43 @@ export default function SlideStudio() {
     setSelectedElementIds([newId]);
     setIsAssetPaletteOpen(false);
   };
+
+  const lastInsertedGraphNonceRef = useRef<number>(0);
+
+  // Insert publication chart generated in Graph Studio onto the active slide
+  useEffect(() => {
+    if (!pendingInsertedGraph || !pendingInsertedGraph.dataUrl) return;
+    if (pendingInsertedGraph.nonce === lastInsertedGraphNonceRef.current) return;
+    lastInsertedGraphNonceRef.current = pendingInsertedGraph.nonce;
+
+    const aspect = Number.isFinite(pendingInsertedGraph.aspect) && pendingInsertedGraph.aspect > 0.2
+      ? pendingInsertedGraph.aspect
+      : 680 / 460;
+    const width = 540;
+    const height = Math.min(430, Math.max(180, Math.round(width / aspect)));
+    const newId = `el-graph-${Date.now()}`;
+
+    setSlides(prev => {
+      const next = [...prev];
+      const idx = Math.min(currentSlideIndex, next.length - 1);
+      const slide = next[idx];
+      if (!slide) return prev;
+      const maxZ = slide.elements.reduce((m, el) => Math.max(m, el.zIndex || 0), 0);
+      const newEl: SlideElement = {
+        id: newId,
+        type: 'image',
+        x: Math.round((CANVAS_WIDTH - width) / 2),
+        y: Math.round((CANVAS_HEIGHT - height) / 2),
+        width,
+        height,
+        src: pendingInsertedGraph.dataUrl,
+        zIndex: maxZ + 1,
+      };
+      next[idx] = { ...slide, elements: [...slide.elements, newEl] };
+      return next;
+    });
+    setSelectedElementIds([newId]);
+  }, [pendingInsertedGraph, currentSlideIndex]);
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -2936,6 +2987,22 @@ export default function SlideStudio() {
             accept="image/*"
             onChange={handleImageUpload}
           />
+          {onOpenGraphStudio && (
+            <button
+              type="button"
+              className="btn btn-sm btn-secondary"
+              onClick={onOpenGraphStudio}
+              title={
+                isEn
+                  ? 'Open Graph & Stats Studio to create publication plots and insert onto this slide'
+                  : 'グラフ・統計スタジオを開いて統計グラフを作成・このスライドへ挿入'
+              }
+              style={{ display: 'inline-flex', alignItems: 'center', gap: '5px' }}
+            >
+              <BarChart3 size={14} />
+              <span>{isEn ? 'Graph Studio' : '統計グラフ'}</span>
+            </button>
+          )}
         </div>
 
         {/* Presentation, Draft & PPTX Export Group */}

@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
   <meta charset="utf-8">
-  <title>LabFlow ユーザーマニュアル (v3.0.0)</title>
+  <title>LabFlow ユーザーマニュアル (v3.1.0)</title>
   <style>
     @page { size: A4; margin: 16mm 14mm; }
     body {
@@ -45,20 +45,12 @@
       font-family: Consolas, monospace;
       font-size: 0.9em;
     }
-    pre {
-      background: #f8fafc;
-      border: 1px solid #e2e8f0;
-      padding: 12px;
-      border-radius: 6px;
-      overflow-x: auto;
-    }
-    table { border-collapse: collapse; width: 100%; margin: 12px 0; }
-    th, td { border: 1px solid #cbd5e1; padding: 7px 10px; text-align: left; }
-    th { background: #f1f5f9; font-weight: 600; }
+    strong { color: #0f172a; }
+    p { margin: 8px 0; }
   </style>
 </head>
 <body>
-<h1>LabFlow ユーザーマニュアル (v3.0.0)</h1>
+<h1>LabFlow ユーザーマニュアル (v3.1.0)</h1>
 <h2>1. はじめに</h2>
 <p>LabFlowは、研究者の日々の実験スケジュール、プロトコル、試薬の在庫、そして中長期的なマイルストーンを一元管理するために設計された統合管理アプリケーションです。
 <strong>Notion等と比較した際のLabFlowの強み</strong>は、研究に特化した「数日単位の実験ブロックの自動スケジュール展開機能」「実験手順（プロトコル）と在庫やスケジュールの高度な紐付け」、そして「構築不要でダウンロードしてすぐに使い始められる手軽さ（かつ完全ローカルでデータが守られる点）」にあります。</p>
@@ -119,6 +111,13 @@
 <li>CSV / Excel ファイルのインポート・エクスポートに対応しています。</li>
 </ul>
 </li>
+<li><strong>フリーザーボックス ＆ ウェルプレートマップ表示</strong>:
+<ul>
+<li>カスタムDB上部の切替ボタンから、従来のExcel風シート表示と<strong>ビジュアルマップ表示</strong>をワンクリックで切り替えられます。</li>
+<li><strong>9×9 / 10×10 フリーズボックス</strong>、<strong>96ウェル（8×12）/ 384ウェル（16×24）プレート</strong>、24/48ウェル、および<strong>任意の行数×列数のカスタムグリッド</strong>に対応。1つのDB内で複数のボックス／プレートをタブ管理できます。</li>
+<li>プロジェクトや種別での色分け表示、ドラッグ＆ドロップによるチューブ位置の移動・入れ替え、空きウェルへの未配置サンプル割当／新規登録、実際の冷凍庫ボックスのフタに貼れる <strong>SVG / PNG 配置図出力</strong>に対応しています。</li>
+</ul>
+</li>
 <li><strong>抽出テーブルのワンクリック挿入</strong>: 実験ノート・研究ドキュメント・論文エディタからカスタムDBを開き、段階的フィルタ（例：<code>Project</code> で絞り込み → さらに <code>Purpose</code> で絞り込み）と不要な列・行の除外を行ったうえで <strong>「挿入 (Insert)」</strong> ボタンを押すだけで、整形済みの表を直接挿入できます。</li>
 </ul>
 <h3>ルーティン (Routines)</h3>
@@ -167,6 +166,7 @@
 <li><strong>論文エディタ / Manuscript Studio (<code>/notebook/papereditor</code>)</strong>:
 <ul>
 <li><strong>Word風リッチテキスト編集 &amp; DOCX/軽量PDF入出力</strong>: <code>.docx</code> ファイルをアップロードして編集を継続でき、完成稿は <code>.docx</code> または軽量 PDF として書き出せます。</li>
+<li><strong>Word上で編集可能な LaTeX 数式ブロック ＆ インライン数式（MathType風・OMML出力）</strong>: ツールバーの「Σ 数式」ボタンから LaTeX 記法（よく使う構造・ギリシャ文字・Michaelis–Menten / $\Delta\Delta C_t$ 等の生命科学テンプレート付き）で数式を入力でき、本文上で KaTeX リアルタイムプレビューと右端自動連番 <code>(1)</code>・相互参照（<code>Eq. 1</code>）に対応します。<code>.docx</code> エクスポート時は Microsoft Word ネイティブ数式（OMML: <code>&lt;m:oMath&gt;</code>）へ変換されるため、Word で開いてダブルクリックするだけでそのまま再編集できます。</li>
 <li><strong>任意の行へのセクション開始点＆レベル設定</strong>: 見出し（H1〜H4）に依存せず、任意の行を選択してセクション名と階層レベル（L1〜L4）の開始点を指定でき、左アウトラインから素早くジャンプできます。</li>
 <li><strong>バージョン管理＆差分比較</strong>: 執筆中のスナップショットを保存し、過去バージョンとの差分（Diff）確認やワンクリック復元が可能です。</li>
 <li><strong>文献DBからの引用挿入＆参考文献自動生成</strong>: 文献管理に登録済みの論文を Nature / Cell / APA / Vancouver 等の形式で本文へ引用挿入し、末尾の参考文献リストを自動更新します。</li>
@@ -186,16 +186,28 @@
 <li><strong>Benchling風の環状プラスミド／直鎖DNA／タンパク質ビューア</strong>: プロジェクト別フォルダで配列を整理でき、SVG / PNG 形式のベクターマップ出力に対応しています。</li>
 <li><strong>選択位置への直接編集＆Undo</strong>: 配列グリッド上で選択位置への <strong>挿入（前／後）</strong>、選択範囲の <strong>置換・削除</strong> が行え、既存アノテーションの座標も自動追従します（最大20ステップの「元に戻す」対応）。</li>
 <li><strong>制限酵素の認識配列＆切断箇所（点線）表示・バーチャルゲル</strong>: <code>BsaI</code> / <code>BbsI</code> / <code>BsmBI</code> を含む65種以上の標準酵素＋カスタム制限酵素登録に対応。認識配列のハイライトに加え、5'・3'突出や平滑末端の<strong>切断箇所を点線</strong>で直感的に表示し、仮想アガロースゲル電気泳動もシミュレートできます。</li>
-<li><strong>DNA 3読み枠翻訳アノテーション（方向選択可）</strong>: DNA上の選択範囲に対して、Fwd（5'→3'）／Rev（3'→5'）と3種類の読み枠（1/2/3）を自由に組み合わせて配列直下にコドン整列したアミノ酸を表示できる特殊アノテーションを作成できます。</li>
+<li><strong>DNA 3読み枠翻訳アノテーション＆Exon/CDS自動翻訳付与</strong>: DNA上の選択範囲に対して、Fwd（5'→3'）／Rev（3'→5'）と3種類の読み枠（1/2/3）を自由に組み合わせて配列直下にコドン整列したアミノ酸を表示できます。さらに Ensembl / Ensembl Plants（Genomic・cDNA・CDS）や複数 Exon を持つ NCBI GenBank（<code>.gb</code>）から遺伝子を取り込む際、<strong>各コーディング Exon に合わせたスプライシング位相（イントロン跨ぎの読み枠＆通しアミノ酸残基番号）を維持した翻訳アノテーションが自動付与</strong>されます（インポート画面での ON/OFF 切替、および登録済み配列へのワンクリック「Exon翻訳付与」ボタンにも対応）。</li>
 <li><strong>プライマー設計＆在庫DB双方向連携</strong>: Nearest-Neighbor法による Tm・GC・ヘアピン／ダイマー解析を行い、在庫管理のプライマーDBと双方向同期できます。</li>
-<li><strong>コドン最適化・仮想PCR・in silicoクローニング・照合</strong>: シロイヌナズナ・コムギ・大腸菌・酵母・ヒト向けコドン最適化、仮想PCR、Golden Gate / Gibson / 制限酵素クローニング、ペアワイズアラインメント＆<code>.ab1</code> サンガークロマトグラム表示に対応。</li>
-<li><strong>Addgene URL &amp; GenBank / FASTA インポート</strong>: Addgene のプラスミド URL からの直接取得や、<code>.gb</code> / <code>.gbk</code> / <code>.fasta</code> ファイルのドラッグ＆ドロップ一括取り込みに対応しています。</li>
+<li><strong>コドン最適化・仮想PCR・in silicoクローニング・照合・GFF3書き出し・NCBI BLAST (<code>blastn</code> / <code>blastp</code> / <code>blastx</code>)</strong>: シロイヌナズナ・コムギ・大腸菌・酵母・ヒト向けコドン最適化、仮想PCR、Golden Gate / Gibson / 制限酵素クローニング、ペアワイズアラインメント＆<code>.ab1</code> サンガークロマトグラム表示に加え、<strong>配列上の選択範囲や全 Exon 翻訳アノテーションからワンクリックで NCBI BLAST（<code>blastn</code>・自動翻訳 <code>blastp</code>・<code>blastx</code>、高速 ClusteredNR / MegaBLAST 対応）</strong> を実行できます。また、Ensembl 由来遺伝子や登録済み DNA 配列から標準 <strong><code>.gff3</code> アノテーションファイルを作成・別名保存</strong>（染色体座標・カスタム <code>seqid</code> 書き換え・Ensembl 全アイソフォーム出力・ローカル座標 <code>##FASTA</code> 埋込対応）することも可能です。</li>
+<li><strong>Addgene URL・Ensembl / Triticeae・界横断ホモログ一括追加・NCBI GenBank・GenBank / FASTA インポート</strong>: Addgene URL や <code>.gb</code> / <code>.gbk</code> / <code>.fasta</code> 一括取り込みに加え、統合 <strong>Ensembl REST API + EBI Search</strong> による<strong>遺伝子名・シンボル・別名（例: <code>REC8</code>, <code>KNL1</code>, <code>SYN1</code>）・Gene/Transcript/Protein ID・URL の横断検索</strong>に対応（パンコムギ・四倍体デュラムコムギ <strong>Svevo</strong>・野生二粒コムギ・<strong>タルホコムギ <em>Aegilops tauschii</em></strong>・ウラルツコムギ・ライムギ・オオムギ・イネ・トウモロコシ・シロイヌナズナ・ヒト・マウス・酵母等）。転写産物アイソフォームを展開し、<strong>Genomic（上流プロモーター領域指定可）・cDNA・CDS・Protein</strong> を <strong>Promoter / 5'UTR / Exon / CDS / 3'UTR アノテーション付き</strong>でインポートできます。さらに <strong>Ensembl Compara ＋ Pan-Taxonomic Compara 連携のホモログ検索・一括追加</strong>に対応し、<strong>コムギ近縁種・倍数体同祖遺伝子（A/B/D）・主要植物（イネ・トウモロコシ・シロイヌナズナ）・動物/酵母（ヒト・マウス・出芽/分裂酵母）</strong> を生物群フィルタ＆一致率（% identity）付きでまとめて追加可能。Ensembl 未収録種（<em>Callitriche</em> 等）向けに <strong>NCBI GenBank 直接検索＆.gb取り込み</strong> も備えています。</li>
+</ul>
+</li>
+<li><strong>ゲノムビューア (IGV) (<code>/analysis/genome</code>)</strong>:
+<ul>
+<li><strong>ローカル大型ゲノム／マッピング軽量表示（Byte-Range ストリーミング）</strong>: 公式 <code>igv.js</code> と LabFlow ローカルサーバーの HTTP <code>206 Partial Content</code> ストリーミングにより、PC 上の数 GB〜十数 GB 級の <strong>FASTA</strong>（<code>.fa</code>/<code>.fasta</code>/<code>.fa.gz</code>）、<strong>BAM / CRAM</strong>（512 Mb 超のコムギ染色体で必須となる <strong><code>.csi</code> インデックス</strong>および <code>.bai</code>/<code>.crai</code> を自動検出）、<strong>VCF / VCF.gz</strong>（<code>.tbi</code>/<code>.csi</code>）、<strong>GFF3 / GTF</strong>、<strong>BED</strong>、<strong>BigWig / BedGraph</strong> をアップロード不要・低メモリで軽快に閲覧できます（ドラッグ＆ドロップによる即時表示・デモゲノム・オンライン標準ゲノム <code>TAIR10</code>/<code>hg38</code>/<code>mm39</code>/<code>sacCer3</code> も搭載）。</li>
+<li><strong>ローカルゲノム用 GFF3 生成（簡易 Liftoff マッピング）＆ 複数 GFF3 並列表示</strong>: DNA / Protein Viewer の登録済み遺伝子や Ensembl ID の Exon / CDS 構造を、手元のローカル品種・カスタムアセンブリ FASTA へ省メモリ・ストリーミング探索＋ <code>GT-AG</code> スプライス境界補正でマッピングし、正確なローカル座標・CDS 位相・ORF 健全性チェック付きの <code>.gff3</code> を自動生成できます。別名で保存して<strong>複数の GFF3 トラックを色分け並列表示・セッション保存</strong>でき、左サイドバーからトラック別に絞り込みジャンプ可能です。</li>
+<li><strong>ストリーミング <code>.fai</code> 自動生成＆セッション保存</strong>: <code>.fai</code> が未作成のローカル FASTA はワンクリックでストリーミング生成可能。よく使う FASTA＋複数トラック構成や注目ローカスのブックマークを保存していつでもワンクリック復帰できます。</li>
+<li><strong>GFF3 領域ジャンプ＆全選択 → BAM コンセンサス配列取得（5'上流・3'下流フランク対応）</strong>: 読み込んだ GFF3/GTF から遺伝子・領域を一覧検索してワンクリック移動できるほか、複数領域の**「全選択 → BAMコンセンサス」**や遺伝子単位の <strong>「全CDS選択 / 全Exon選択 / 遺伝子全域」</strong> に対応。<code>.bai</code> / <code>.csi</code> インデックス付き BAM から CIGAR パイルアップを計算し、**5' 上流・3' 下流フランク領域（鎖の向き自動考慮）**を含めた Spliced（Exon/CDS連結）または Genomic のコンセンサス配列（ヘテロ IUPAC 塩基・Indel・RNA-seq <code>N</code> スプライス・<code>-</code>鎖自動逆相補・リファレンス差分表付き）を生成します。</li>
+<li><strong>LabFlow 連携</strong>: 表示中領域の塩基配列や生成した <strong>BAM コンセンサス配列</strong> を Exon・上下流フランク・翻訳アノテーション付きで <strong>DNA / Protein Viewer へ直接送信</strong>（プライマー設計等へ直結）したり、そのまま <strong>NCBI BLAST (<code>blastn</code> / <code>blastp</code> / <code>blastx</code>)</strong> を実行、さらに <strong>SVG / PNG スナップショット出力</strong> や <strong>本日の実験ノートへのワンクリック貼付</strong> に対応しています。</li>
 </ul>
 </li>
 <li><strong>実験時間分析 (Duration Analysis)</strong>: プロトコルごとの各ブロック・ステップの予定時間と実績時間の乖離を可視化し、実験効率の改善に活用できます。</li>
 <li><strong>画像処理ツール (Image Processor)</strong>: 顕微鏡画像や電気泳動ゲルのROI囲み、蛍光・コロニーの点プロット計測、TIFFファイルのパノラマスティッチングを実行できます。</li>
-<li><strong>スライド作成 (Slide Studio - PPTX出力 &amp; BioRender風作図)</strong>:
+<li><strong>スライド・作図（バイオ作図 ＆ グラフ・統計スタジオ統合: <code>/analysis/slides</code>）</strong>:
 <ul>
+<li>画面上部で <strong>「スライド編集・バイオ作図」</strong> と <strong>「グラフ・統計スタジオ」</strong> をデータを保持したまま瞬時に切り替えられます。</li>
+<li><strong>グラフ・統計スタジオ</strong>: Excelからのコピー＆ペースト、カスタムDB読込、および <strong>RT-qPCR（$\Delta\Delta C_t$ 自動計算）モード</strong>に対応。棒グラフ＋個体ドット（Jitter）、箱ひげ図＋ドット、折れ線、散布図＋回帰直線を描画できます。</li>
+<li><strong>統計検定の自動実行＆有意差描画</strong>: Student / Welch / 対応あり <em>t</em> 検定、Mann-Whitney <em>U</em> 検定、1元配置分散分析（ANOVA）＋ <strong>Tukey-Kramer 多重比較（コンパクトレター <code>a, b, ab, c</code> 自動付与）</strong>、Dunnett / Holm 対照群比較（<code>*</code>, <code>**</code>, <code>***</code>, <code>n.s.</code> ブラケット）をオフラインで瞬時に計算し、作成したグラフは<strong>ワンクリックで現在のスライドや本日の実験ノートへ挿入</strong>、またはベクター SVG / 高解像度 PNG として保存できます。</li>
 <li><strong>16:9キャンバス編集 &amp; オブジェクト操作</strong>: テキストボックス、基本図形（四角形、角丸、円、三角形、矢印、直線など）を配置・変形・着色できます。クリックでの選択維持や、<code>Ctrl</code>キーを押しながらの複数選択、一括ドラッグ移動、一括複製（<code>Ctrl + D</code>）、一括削除（<code>Delete</code>/<code>Backspace</code>）に対応しています。</li>
 <li><strong>BioRender風バイオ・理化学パーツ (4分類)</strong>:
 <ul>
@@ -242,15 +254,15 @@
 <li><strong>10種類の季節イベントアイコン</strong>: お正月・バレンタイン・桜・梅雨（紫陽花＆カタツムリ）・七夕・お月見・ノーベル賞発表週間・ハロウィン・紅葉・クリスマスの期間中、LabFlow のフラスコアイコンとブラウザタブのファビコンが自動で季節仕様に変化します（設定画面から自動／OFF／即時プレビュー切替可能）。</li>
 <li><strong>Gemini AI アシスタント設定</strong>: Google AI Studio の API キー取得ガイドと接続テスト機能を備え、論文エディタ・実験ノート・文献管理・DNA/Protein Viewer で Gemini API による支援を利用できます（キーはローカルサーバー内にのみ安全に保存され、未発表データ保護のため <code>store: false</code> で通信します）。</li>
 <li><strong>日英バイリンガル切替</strong>: 日本語と英語の UI をワンクリックで切り替えられます。</li>
+<li><strong><code>Ctrl + K</code>（Mac は <code>Cmd + K</code>）横断検索コマンドパレット</strong>: サイドバーの検索ボタンまたはショートカットからどの画面でも呼び出せ、画面移動・実験ノート・研究ドキュメント・論文・文献・試薬・カスタムDB・プロトコル・マイルストーン・配列を一括検索できます。さらに 6 塩基以上の DNA 配列（またはアミノ酸配列）を入力すると、<strong>全プラスミド＆全プライマーDBに対して順鎖・逆相補鎖（RevComp）の部分配列検索</strong>を行い、ヒット座標付きで即ジャンプできます。</li>
 <li><strong>システムアップデート</strong>: GitHubから最新バージョンをダウンロードし、ワンクリックでシステムをアップデートできます。</li>
 <li><strong>バックアップの作成と復元</strong>: 現在の全データを含むファイル（.db形式）をダウンロードしてバックアップできます。また、過去のバックアップファイルを選択して「復元（Restore）」することも可能です。</li>
-<li><strong>メール通知機能 (SMTP設定)</strong>: Gmail等を設定することで、毎朝の「今日の予定」や夕方の「リマインダー」をメールで受け取ることができます。</li>
 <li><strong>休日設定</strong>: 土日や祝日など、実験を行わない日を設定・除外するルールを作成できます。</li>
 <li><strong>事前準備メッセージ通知</strong>: 全画面で事前準備メッセージを通知するかどうかのON/OFFを設定できます。</li>
 </ul>
 <h2>3. 推奨される運用フロー</h2>
 <ol>
-<li><strong>初期設定</strong>: まず「設定」から休日や必要に応じてメール通知を設定します。次に「在庫管理」で主要な試薬を登録します。</li>
+<li><strong>初期設定</strong>: まず「設定」からテーマ・休日・必要に応じて Gemini AI キーを設定します。次に「在庫管理」で主要な試薬を登録します。</li>
 <li><strong>プロトコルの作成</strong>: 頻繁に行う実験手順を「実験・プロトコル管理」から登録・構築します。サブプロトコルを活用して効率化を図りましょう。</li>
 <li><strong>日々の計画</strong>: 実験を行う際、「カレンダー」からプロトコルをスケジュールします。</li>
 <li><strong>毎日の作業</strong>: 「ダッシュボード」を確認しながら本日のタスクやリンク集を活用し、完了したらチェックを入れます。定期的にバックアップを取得してください。</li>

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import {
   Bookmark, Plus, Trash2, Sparkles, Scissors, Dna, FlaskConical,
   GitCompare, Upload, Database, Download, CheckCircle2, AlertTriangle,
-  ArrowRight, ArrowLeft, RefreshCw, Play, FileText
+  ArrowRight, ArrowLeft, RefreshCw, Play, FileText, Search
 } from 'lucide-react';
 import { api } from '../../../api/client';
 import type { CustomDb, CustomDbItem } from '../../inventory/customDbTypes';
@@ -33,8 +33,10 @@ import {
   calcNearestNeighborTm,
   cleanDna,
   CODON_ORGANISMS,
+  extractFullExonTranslation,
   extractSubsequence,
   findOrfs,
+  generateCdsTranslationAnnotations,
   optimizeCodonsForOrganism,
   parseAb1ArrayBuffer,
   parseSequenceFileText,
@@ -74,6 +76,12 @@ interface SequenceToolTabsProps {
   onUpdatePrimers: (primers: SeqPrimer[]) => void;
   onCreateNewSequence: (payload: Omit<BioSequence, 'id'>) => Promise<void>;
   onSelectRange: (range: SelectionRange) => void;
+  onRunBlast?: (payload: {
+    sequence: string;
+    seqType: 'dna' | 'protein';
+    program: 'blastn' | 'blastp' | 'blastx';
+    label: string;
+  }) => void;
   onNotify: (type: 'success' | 'error' | 'info' | 'warning', msg: string) => void;
   // Draft state triggered by sequence selection bar
   pendingAnnotationOpen: number;
@@ -83,7 +91,7 @@ interface SequenceToolTabsProps {
 const LADDER_1KB = [10000, 8000, 6000, 5000, 4000, 3000, 2000, 1500, 1000, 750, 500, 250];
 const LADDER_100BP = [1500, 1200, 1000, 900, 800, 700, 600, 500, 400, 300, 200, 100];
 
-export const SequenceToolTabs: React.FC<SequenceToolTabsProps> = ({
+const SequenceToolTabsInner: React.FC<SequenceToolTabsProps> = ({
   activeTab,
   onChangeTab,
   activeSeq,
@@ -104,6 +112,7 @@ export const SequenceToolTabs: React.FC<SequenceToolTabsProps> = ({
   onUpdatePrimers,
   onCreateNewSequence,
   onSelectRange,
+  onRunBlast,
   onNotify,
   pendingAnnotationOpen,
   pendingPrimerRequest,
@@ -394,6 +403,57 @@ export const SequenceToolTabs: React.FC<SequenceToolTabsProps> = ({
         ? `Auto-annotated ${found.length} common feature(s)`
         : `${found.length} 件の定番パーツを自動アノテーションしました`
     );
+  };
+
+  const handleTranslateCdsExons = () => {
+    if (!isDna) return;
+    const hasCdsOrExon = activeSeq.annotations.some(
+      a =>
+        a.type === 'cds' ||
+        (a.type !== 'translation' &&
+          (/^ens_(?:cdna_)?exon_\d+$/i.test(a.id) || /\bexon\s*\d*/i.test(a.name)))
+    );
+    if (!hasCdsOrExon) {
+      onNotify(
+        'info',
+        isEn
+          ? 'No CDS or Exon annotations found on this sequence. Import a gene from Ensembl/GenBank or add an Exon/CDS annotation first.'
+          : 'この配列には CDS または Exon アノテーションがありません。Ensembl/GenBank から遺伝子を取り込むか、先に Exon / CDS アノテーションを追加してください。'
+      );
+      return;
+    }
+    const added = generateCdsTranslationAnnotations(activeSeq.annotations, activeSeq.sequence.length);
+    if (added.length === 0) {
+      onNotify(
+        'info',
+        isEn
+          ? 'All CDS / Exon regions already have translation annotations'
+          : 'すべての CDS / Exon 領域に翻訳アノテーションが付与済みです'
+      );
+      return;
+    }
+    onUpdateAnnotations([...activeSeq.annotations, ...added]);
+    onNotify(
+      'success',
+      isEn
+        ? `Added ${added.length} translation annotation(s) for coding exons/CDS`
+        : `CDS / Exon に合わせて ${added.length} 件の翻訳アノテーションを自動付与しました`
+    );
+  };
+
+  const fullExonTranslation = useMemo(
+    () => (isDna ? extractFullExonTranslation(activeSeq.sequence, activeSeq.annotations, isCircular) : null),
+    [isDna, activeSeq.sequence, activeSeq.annotations, isCircular]
+  );
+
+  const handleBlastFullExonTranslation = () => {
+    if (!fullExonTranslation || !onRunBlast) return;
+    onRunBlast({
+      sequence: fullExonTranslation.protein,
+      seqType: 'protein',
+      program: 'blastp',
+      label: fullExonTranslation.summary,
+    });
   };
 
   const handleSavePrimer = (e: React.FormEvent) => {
@@ -753,24 +813,54 @@ export const SequenceToolTabs: React.FC<SequenceToolTabsProps> = ({
         {/* ═══ TAB 1: ANNOTATIONS ═══ */}
         {activeTab === 'annotations' && (
           <>
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-1.5">
               <span className="font-bold text-gray-200">
                 {isEn ? 'Features' : 'フィーチャー'} ({activeSeq.annotations.length})
               </span>
               {isDna && (
-                <button
-                  type="button"
-                  onClick={handleAutoAnnotate}
-                  className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-[11px] font-semibold flex items-center gap-1"
-                  title={
-                    isEn
-                      ? 'Auto-detect common features (T7, lac, AmpR, KanR, ColE1 ori, EGFP, His6, FLAG, NOS, etc.)'
-                      : 'T7, lac, AmpR, KanR, ColE1 ori, EGFP, His6, FLAG, NOS等の定番パーツを自動検出'
-                  }
-                >
-                  <Sparkles className="w-3 h-3" />
-                  <span>{isEn ? 'Auto-Annotate' : '自動アノテーション'}</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1">
+                  {fullExonTranslation && onRunBlast && (
+                    <button
+                      type="button"
+                      onClick={handleBlastFullExonTranslation}
+                      className="px-2 py-1 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 border border-sky-400/45 text-sky-100 text-[10.5px] font-semibold flex items-center gap-1"
+                      title={
+                        isEn
+                          ? `Concatenate all Exon/CDS translations (${fullExonTranslation.summary}) and run NCBI BLASTp`
+                          : `全Exon/CDS翻訳を連結して NCBI BLASTp を実行 (${fullExonTranslation.summary})`
+                      }
+                    >
+                      <Search className="w-3 h-3" />
+                      <span>{isEn ? 'Exon BLASTp' : '全Exon翻訳→BLASTp'}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleTranslateCdsExons}
+                    className="px-2 py-1 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-400/40 text-emerald-200 text-[10.5px] font-semibold flex items-center gap-1"
+                    title={
+                      isEn
+                        ? 'Auto-attach amino acid translation tracks to all CDS / Exon annotations'
+                        : '登録済みの CDS / Exon アノテーションに合わせて翻訳トラックを一括付与'
+                    }
+                  >
+                    <Dna className="w-3 h-3" />
+                    <span>{isEn ? 'Translate Exons' : 'Exon翻訳付与'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAutoAnnotate}
+                    className="px-2 py-1 rounded-lg bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/40 text-amber-200 text-[10.5px] font-semibold flex items-center gap-1"
+                    title={
+                      isEn
+                        ? 'Auto-detect common features (T7, lac, AmpR, KanR, ColE1 ori, EGFP, His6, FLAG, NOS, etc.)'
+                        : 'T7, lac, AmpR, KanR, ColE1 ori, EGFP, His6, FLAG, NOS等の定番パーツを自動検出'
+                    }
+                  >
+                    <Sparkles className="w-3 h-3" />
+                    <span>{isEn ? 'Auto-Annotate' : '自動アノテ'}</span>
+                  </button>
+                </div>
               )}
             </div>
 
@@ -964,6 +1054,7 @@ export const SequenceToolTabs: React.FC<SequenceToolTabsProps> = ({
                                     ? {
                                         ...a,
                                         strand: nextStrand,
+                                        translationAaOffset: undefined,
                                         color:
                                           a.color === '#22C55E' && nextStrand === -1
                                             ? '#A855F7'
@@ -1042,23 +1133,45 @@ export const SequenceToolTabs: React.FC<SequenceToolTabsProps> = ({
                             const directed = ann.strand === 1 ? sub : reverseComplementDna(sub);
                             const aaSeq = translateDna(directed, f);
                             return (
-                              <button
-                                key={`cp-${f}`}
-                                type="button"
-                                onClick={() => {
-                                  navigator.clipboard?.writeText(aaSeq);
-                                  onNotify(
-                                    'info',
-                                    isEn
-                                      ? `Copied ${ann.name} frame ${ann.strand === 1 ? `+${f}` : `-${f}`} amino acid sequence (${aaSeq.length} aa)`
-                                      : `${ann.name} 枠${ann.strand === 1 ? `+${f}` : `-${f}`} のアミノ酸配列 (${aaSeq.length} aa) をコピーしました`
-                                  );
-                                }}
-                                className="px-1.5 py-0.5 rounded bg-black/30 hover:bg-white/10 border border-white/10 text-[9.5px] font-mono text-gray-300"
-                                title={aaSeq.slice(0, 60) + (aaSeq.length > 60 ? '…' : '')}
-                              >
-                                {ann.strand === 1 ? `+${f}` : `-${f}`}: {aaSeq.length}aa {isEn ? 'Copy' : 'コピー'}
-                              </button>
+                              <div key={`cp-${f}`} className="inline-flex items-center gap-0.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard?.writeText(aaSeq);
+                                    onNotify(
+                                      'info',
+                                      isEn
+                                        ? `Copied ${ann.name} frame ${ann.strand === 1 ? `+${f}` : `-${f}`} amino acid sequence (${aaSeq.length} aa)`
+                                        : `${ann.name} 枠${ann.strand === 1 ? `+${f}` : `-${f}`} のアミノ酸配列 (${aaSeq.length} aa) をコピーしました`
+                                    );
+                                  }}
+                                  className="px-1.5 py-0.5 rounded bg-black/30 hover:bg-white/10 border border-white/10 text-[9.5px] font-mono text-gray-300"
+                                  title={aaSeq.slice(0, 60) + (aaSeq.length > 60 ? '…' : '')}
+                                >
+                                  {ann.strand === 1 ? `+${f}` : `-${f}`}: {aaSeq.length}aa {isEn ? 'Copy' : 'コピー'}
+                                </button>
+                                {onRunBlast && aaSeq.replace(/\*/g, '').length >= 6 && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      onRunBlast({
+                                        sequence: aaSeq,
+                                        seqType: 'protein',
+                                        program: 'blastp',
+                                        label: `${ann.name} (${ann.strand === 1 ? `+${f}` : `-${f}`})`,
+                                      })
+                                    }
+                                    className="px-1.5 py-0.5 rounded bg-sky-600/25 hover:bg-sky-600/45 border border-sky-400/40 text-[9.5px] font-mono font-semibold text-sky-200"
+                                    title={
+                                      isEn
+                                        ? `Run NCBI BLASTp on ${ann.name} frame ${ann.strand === 1 ? `+${f}` : `-${f}`}`
+                                        : `${ann.name} 枠${ann.strand === 1 ? `+${f}` : `-${f}`} の翻訳アミノ酸を NCBI BLASTp で検索`
+                                    }
+                                  >
+                                    BLASTp
+                                  </button>
+                                )}
+                              </div>
                             );
                           })}
                         </div>
@@ -2542,3 +2655,5 @@ export const SequenceToolTabs: React.FC<SequenceToolTabsProps> = ({
     </div>
   );
 };
+
+export const SequenceToolTabs = React.memo(SequenceToolTabsInner);

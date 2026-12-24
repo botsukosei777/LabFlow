@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-3.0.0-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-3.1.0-blue" alt="Version">
   <img src="https://img.shields.io/badge/license-BSL--1.1-green" alt="License">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="Platform">
 </p>
@@ -74,6 +74,7 @@ It provides all the essential management features needed for research activities
 - **Reagents & Supplies** — Register name, category, supplier, catalog number, minimum stock alerts, and experiment consumption links.
 - **Excel-Like Custom Database Manager** — Manage scattered lab spreadsheets (Primers, Plasmids, Cell Lines, Antibodies, Strains, Samples, etc.) in a unified spreadsheet grid (50 default rows, expandable in +50 row increments) without unwanted automatic date conversion.
 - **Typed Columns & Right-Click Categories** — Right-click any column header to assign value categories (Text, Number, Count Radio Button, or Date), import/export CSV/Excel, and filter records effortlessly.
+- **Freezer Box & Well-Plate Visual Map** — Switch any custom database between the Excel-style sheet and an interactive visual grid supporting **9×9 / 10×10 cryoboxes**, **96-well (8×12) / 384-well (16×24) plates**, and custom `R×C` dimensions, with multi-box tabs, categorical color-coding, drag-and-drop tube relocation, quick assignment of unplaced tubes, and printable SVG/PNG lid maps.
 - **Filtered Table Insertion** — Multi-stage filter extraction (`Project` → `Purpose` → drop unwanted columns/rows → **Insert**) to embed clean Markdown/HTML tables directly into Lab Notebooks, Research Documents, and the Paper Editor.
 
 ### 📝 Lab Notebook, Documents & Paper Editor (Manuscript Studio)
@@ -81,16 +82,28 @@ It provides all the essential management features needed for research activities
 - **Markdown, Code Blocks & LaTeX Editor** — Dual-mode editor with properly styled fenced code blocks, customizable table row × column insertion, and $\KaTeX$ math rendering.
 - **Microscope TIFF Auto-Conversion & Image Editor** — Automatically converts 16-bit fluorescent microscopy `.tif`/`.tiff` files to editable `.png` on upload/drop/paste, with full pre-insertion cropping, 90° rotation, flipping, text labels, and experimental stamps (〇, ✕, Arrows, auto-incrementing Numbers).
 - **Clean Paper Notebook Printout** — Optimized pagination and code-block rendering for pasting batch-printed notes cleanly into physical lab notebooks.
-- **Manuscript Studio (Word-Like Paper Editor)** — Full rich-text academic manuscript editor featuring `.docx` upload/export, lightweight PDF export, version snapshot history with visual diff & restore, Literature DB citation insertion (Nature/Cell/APA/Vancouver styles + automatic bibliography), independent manual section start points & hierarchy levels (L1–L4), and selectable draft storage (Local or Google Drive).
+- **Manuscript Studio (Word-Like Paper Editor)** — Full rich-text academic manuscript editor featuring `.docx` upload/export, lightweight PDF export, **Word-editable LaTeX equation blocks & inline equations** (rendered live with KaTeX, auto-numbered `(1)` with `Eq. 1` cross-references, and exported as native Microsoft Word OMML `<m:oMath>` equations editable directly in Word), version snapshot history with visual diff & restore, Literature DB citation insertion (Nature/Cell/APA/Vancouver styles + automatic bibliography), independent manual section start points & hierarchy levels (L1–L4), and selectable draft storage (Local or Google Drive).
 - **Local Markdown Storage** — Automatically saved as `.md` files in `data/notebooks/` and `data/documents/`, compatible with external editors like Obsidian and VSCode.
 
 ### 🧬 DNA / Protein Viewer & Analysis Studio (`/analysis/sequence`)
 - **Benchling-Style Sequence Workbench** — Manage circular plasmids, linear DNA, and protein sequences organized into project folders.
 - **Interactive Circular/Linear Map & Sequence Grid** — Export high-resolution SVG/PNG maps; perform direct in-place **Insert**, **Replace**, and **Delete** edits with automatic annotation coordinate shifting and multi-step **Undo**.
 - **Restriction Enzymes & Dashed Cut Lines** — 65+ built-in enzymes (including Type IIS `BsaI`, `BbsI`, `BsmBI`) plus persistent custom enzyme registration, displaying both highlighted recognition sequences and Benchling/SnapGene-style stepped **dashed cut lines** across both strands, paired with a virtual agarose gel simulator.
-- **3-Frame Directional DNA Translation Annotations** — Create special translation annotations over any DNA selection displaying aligned codon-level amino acids across all 3 reading frames with selectable direction (`Fwd 5'→3'` / `Rev 3'→5'`), live frame toggles, and one-click amino acid copy.
+- **3-Frame Directional & Auto Exon/CDS DNA Translation Annotations** — Create special translation annotations over any DNA selection displaying aligned codon-level amino acids across all 3 reading frames (`Fwd 5'→3'` / `Rev 3'→5'`), live frame toggles, and one-click amino acid copy. Importing genes from **Ensembl / Ensembl Plants** (Genomic, cDNA, CDS) or multi-exon **NCBI GenBank** `.gb` records automatically attaches **splice-phase-aware Exon/CDS translation annotations** that preserve exact reading frames and cumulative amino acid residue numbers across introns (with a toggle in the import panel plus a one-click **Translate Exons** button for existing CDS annotations).
 - **Primer Design & Two-Way Inventory DB Sync** — Nearest-Neighbor Tm, GC clamp, hairpin/dimer checks, and two-way synchronization with Inventory Primer databases.
-- **Bioinformatics Toolkit** — 6-frame ORF finder, protein physicochemical properties & Kyte-Doolittle hydropathy plot, codon optimization (including *Arabidopsis thaliana* & *Triticum aestivum*), virtual PCR, *in silico* cloning (Golden Gate / Gibson / Restriction), pairwise alignment + `.ab1` Sanger chromatogram viewer, and Addgene URL / multi-file `.gb`/`.gbk`/`.fasta` import.
+- **Bioinformatics Toolkit, Ensembl / Triticeae Search, Cross-Kingdom Homologs, GFF3 Export, NCBI GenBank & Live NCBI BLAST (`blastn` / `blastp` / `blastx`)** — 6-frame ORF finder, protein physicochemical properties & Kyte-Doolittle hydropathy plot, codon optimization (including *Arabidopsis thaliana* & *Triticum aestivum*), virtual PCR, *in silico* cloning (Golden Gate / Gibson / Restriction), pairwise alignment + `.ab1` Sanger chromatogram viewer, **live NCBI BLAST (`blastn`, auto-translated `blastp`, and `blastx`)** directly on any selected range or full spliced Exon/CDS translation annotation track (fast ClusteredNR / MegaBLAST defaults) with organism filtering and expandable pairwise alignments, Addgene URL / multi-file `.gb`/`.gbk`/`.fasta` import, **standards-compliant `.gff3` export** (chromosomal genomic coordinates with custom `seqid` override, official Ensembl multi-isoform GFF3, or local coordinates with optional `##FASTA`), direct **Ensembl + Ensembl Plants** retrieval (including bread wheat, tetraploid durum wheat cv. **Svevo**, wild emmer, ***Aegilops tauschii***, *Triticum urartu*, rye, barley, rice, maize, Arabidopsis, human, mouse, and yeast) via gene name/symbol/synonym (e.g., `REC8`, `KNL1`) or ID/URL with automatic isoform resolution and Exon/CDS/UTR/Promoter annotations, **Ensembl Compara + Pan-Taxonomic Compara Homologs** (Orthologs, Paralogs, Polyploid A/B/D Homoeologs, and automatic cross-kingdom plant↔animal/yeast bridging) with batch import, and **NCBI GenBank** search/import for non-Ensembl organisms (such as *Callitriche*).
+
+### 🧭 Lightweight Local Genome Browser — IGV (`/analysis/genome`)
+- **Zero-Upload Multi-GB Local Disk Streaming** — Powered by `igv.js` with LabFlow's local HTTP `206 Partial Content` Byte-Range streaming server, enabling instant, low-RAM browsing of multi-gigabyte local **FASTA** (`.fa`/`.fasta`/`.fa.gz`), **BAM / CRAM** alignments (with automatic `.bai`, `.crai`, and **`.csi` detection for >512 Mb wheat chromosomes**), **VCF / VCF.gz** (`.tbi`/`.csi`), **GFF3 / GTF**, **BED**, **BigWig**, and **BedGraph** files directly from disk—or via zero-copy drag-and-drop, alongside self-contained online reference presets (`TAIR10`, `hg38`, `mm39`, `sacCer3`).
+- **Local Genome GFF3 Generation (Liftoff-Style Exon-to-FASTA Mapper) & Parallel GFF3 Tracks** — Map genes from your LabFlow DNA Viewer library or directly from Ensembl IDs onto any local cultivar/custom assembly FASTA via low-RAM streaming 15-mer scanning, SNP/indel-tolerant semi-global exon alignment, canonical `GT-AG` splice-site refinement, exact CDS phase (`0/1/2`), and ORF integrity checks (`Intact ORF` / `Frameshift` / `Premature Stop`). Save generated `.gff3` files under custom filenames (`Save As`) and display/persist **multiple GFF3 tracks in parallel** with automatic color differentiation and per-track filtering.
+- **Automatic Streaming `.fai` Indexing, GFF3→BAM Consensus (with 5'/3' Flanks) & Saved Workspaces** — Automatically generates samtools-compatible `.fai` indexes for unindexed local FASTAs, supports 1-click GFF3 feature jumping and **select-all GFF3 region(s) → BAM Consensus sequence generation** (pure Node.js `@gmod/bam` CIGAR pileup supporting `.bai`/`.csi`, Spliced Exon/CDS vs Genomic modes, **strand-aware 5' upstream & 3' downstream flanking regions**, heterozygous IUPAC codes, majority Indels, RNA-seq `N` splice skips, `-` strand reverse-complement, and variant diff tables), locus bookmarks, persistent workspace sessions in SQLite, a 1-click built-in demo genome, and direct LabFlow links: **send consensus or displayed loci straight to DNA / Protein Viewer** (with Exon/CDS/Flank & translation annotations), run **NCBI BLAST (`blastn` / `blastp` / `blastx`)**, or insert **SVG / PNG snapshots** into today's Lab Notebook.
+
+### 📊 Slides & Figures: Bio-Illustration + Graph & Statistical Studio (`/analysis/slides`)
+- **Integrated Slide Canvas & Graph Studio** — Switch seamlessly between the 16:9 BioRender-style Slide Canvas (`.pptx` export) and the publication-grade **Graph & Stats Studio**, inserting finished charts directly onto the active slide or today's Lab Notebook in one click.
+- **Built-In Statistical Tests & RT-qPCR $\Delta\Delta C_t$** — Pure client-side Welch's/Student's/Paired *t*-tests, Mann-Whitney *U*, One-way ANOVA + **Tukey-Kramer HSD with automatic Compact Letter Display (`a`, `b`, `ab`, `c`)**, Dunnett/Holm multiple comparisons (`*`, `**`, `***`, `n.s.`), linear regression ($R^2$, $p$), and an **RT-qPCR $\Delta\Delta C_t$** fold-change pipeline across Bar+Jitter, Box+Jitter, Line, and Scatter plots (vector SVG & 300-DPI PNG export).
+
+### 🔍 Global Command Palette (`Ctrl + K` / `Cmd + K`)
+- **Instant Cross-App & Subsequence Search** — Search from anywhere across pages, Lab Notebooks, Research Documents, Manuscripts, Literature, Reagents, Custom Database rows, Protocols, Milestones, and DNA/Protein sequences—including **Forward and Reverse-Complement nucleotide/peptide subsequence matching** across all plasmids and primers with exact coordinate hits.
 
 ### 🤖 Gemini AI Research Assistant
 - **Integrated AI Support** — Powered by the official `@google/genai` SDK (Interactions API with `store: false` so unpublished research data is not retained server-side).
@@ -112,7 +125,6 @@ It provides all the essential management features needed for research activities
 - **8 Visual Themes** — Light, Dark, System, **Forest** (green & warm brown), **Dreamy** (pastel sky blue & pink), **Metallic** (futuristic brushed steel & cobalt blue), **Cheddar Cheese** (vibrant yellow & amber), and **Precious Purple** (deep dark plum & regal amethyst).
 - **10 Seasonal Event Icons** — The LabFlow flask icon and browser favicon automatically dress up for seasonal events (New Year, Valentine's Day, Sakura, Rainy Season/Hydrangea & Snail, Tanabata, Harvest Moon, Nobel Prize Announcement Week, Halloween, Autumn Leaves, and Christmas), with live preview & toggle in Settings.
 - **Bilingual Interface** — Complete English and Japanese UI switching.
-- **Email Notifications** — Send daily schedules and reminders via email using SMTP settings.
 - **Data Backup** — One-click backup for the SQLite database.
 - **Automatic Updates** — One-click update to the latest version from GitHub Releases.
 - **Dashboard Quick Links** — Manage frequently used links (e.g., Google Sheets) and open them in-app.
@@ -127,8 +139,7 @@ It provides all the essential management features needed for research activities
 | Calendar | react-big-calendar + date-fns |
 | Editors | @uiw/react-md-editor + TipTap + mammoth/docx |
 | AI | Google Gemini API (@google/genai) |
-| Email | Nodemailer |
-| Scheduler | node-cron |
+| Genomics | igv.js + @gmod/bam + @gmod/tabix |
 | i18n | react-i18next |
 
 ## 📁 Project Structure
@@ -143,7 +154,7 @@ labflow/
 ├── server/                 # Backend (Express)
 │   ├── db/                 # Database schema & initialization
 │   ├── routes/             # API routes
-│   ├── services/           # Mail & Scheduler services
+│   ├── utils/              # Local genome mapper & helpers
 │   └── index.ts            # Server entry point
 ├── data/                   # User data (ignored by Git)
 │   ├── labflow.db          # SQLite database

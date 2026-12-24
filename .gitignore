@@ -20,6 +20,7 @@ data/manuscript_images/
 data/notebooks/
 data/notebook_images/
 data/sequences/
+data/genome_indexes/
 data/uploads/
 data/temp_uploads/
 data/labflow-backup-*
@@ -86,3 +87,6 @@ GEMINI.md
 DESIGN.md
 .agent/
 .agents/
+
+# Local-only GitHub Actions workflow (already deployed separately; avoids PAT workflow-scope rejection)
+.github/workflows/deploy-public-polls.yml

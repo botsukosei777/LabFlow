@@ -1,24 +1,34 @@
-import React, { createContext, useContext } from 'react';
+import React, { createContext, useContext, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Extension, Node, mergeAttributes } from '@tiptap/core';
 import { ReactNodeViewRenderer, NodeViewWrapper, type NodeViewProps } from '@tiptap/react';
-import { BookOpen, Image as ImageIcon, Trash2, Link2, ExternalLink, Maximize2 } from 'lucide-react';
+import katex from 'katex';
+import { BookOpen, Image as ImageIcon, Trash2, Link2, ExternalLink, Maximize2, Sigma, Edit3, Hash } from 'lucide-react';
 import i18n from '../../i18n';
 import type { LiteratureItem } from '../../types';
 import {
   type CitationStyleId,
   formatInlineCitationLabel,
 } from '../../utils/citationEngine';
-import type { AnalyzedFigure, FigureKind } from './manuscriptUtils';
+import type { AnalyzedEquation, AnalyzedFigure, FigureKind } from './manuscriptUtils';
 
 export interface ManuscriptEditorContextValue {
   idToSeqMap: Map<number, number>;
   literatureMap: Map<number, LiteratureItem>;
   citationStyle: CitationStyleId;
   figureMap: Map<string, AnalyzedFigure>;
+  equationMap?: Map<string, AnalyzedEquation>;
   onClickCitation?: (litIds: number[], nodePos: number) => void;
   onOpenLitPdf?: (lit: LiteratureItem) => void;
   onInsertCrossRefForFigure?: (figId: string) => void;
+  onInsertCrossRefForEquation?: (eqId: string) => void;
+  onEditEquation?: (params: {
+    mode: 'block' | 'inline';
+    latex: string;
+    numbered: boolean;
+    eqId?: string;
+    nodePos: number;
+  }) => void;
 }
 
 export const ManuscriptEditorContext = createContext<ManuscriptEditorContextValue>({
@@ -130,21 +140,33 @@ const CrossRefNodeView: React.FC<NodeViewProps> = ({ node, selected }) => {
   const ctx = useContext(ManuscriptEditorContext);
   const targetFigId: string = node.attrs.targetFigId || '';
   const fig = ctx.figureMap.get(targetFigId);
+  const eq = ctx.equationMap?.get(targetFigId);
+  const resolved = fig || eq;
 
   return (
     <NodeViewWrapper
       as="span"
       className={`ms-crossref-chip inline-flex items-center gap-0.5 cursor-pointer select-none rounded px-1 mx-[1px] font-medium transition-all ${
-        !fig
+        !resolved
           ? 'bg-red-100 text-red-700 border border-red-300'
           : selected
           ? 'bg-emerald-200 text-emerald-900 ring-2 ring-emerald-500'
+          : eq
+          ? 'bg-violet-50 text-violet-800 hover:bg-violet-100 border-b border-violet-300'
           : 'bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border-b border-emerald-300'
       }`}
-      title={fig ? `${fig.fullLabel}: ${fig.caption}` : (isEn ? 'Referenced figure/table has been deleted' : '参照先の図表が削除されています')}
+      title={
+        fig
+          ? `${fig.fullLabel}: ${fig.caption}`
+          : eq
+          ? `${eq.fullLabel}: ${eq.latex}`
+          : isEn
+          ? 'Referenced figure/table/equation has been deleted'
+          : '参照先の図表・数式が削除されています'
+      }
       contentEditable={false}
     >
-      <span>{fig ? fig.shortLabel : '[Broken Ref]'}</span>
+      <span>{fig ? fig.shortLabel : eq ? eq.shortLabel : '[Broken Ref]'}</span>
     </NodeViewWrapper>
   );
 };
@@ -340,7 +362,267 @@ export const FigureBlockNode = Node.create({
   },
 });
 
-// ─── 4. Custom Section Start Marker Extension (independent of H1-H4) ────────
+// ─── 4. Word-Editable Math Equation Block Node (LaTeX -> KaTeX + Word OMML) ─
+
+const MathBlockNodeView: React.FC<NodeViewProps> = ({
+  node,
+  selected,
+  updateAttributes,
+  deleteNode,
+  getPos,
+}) => {
+  const { i18n: i18nInst } = useTranslation();
+  const isEn = i18nInst.language?.startsWith('en');
+  const ctx = useContext(ManuscriptEditorContext);
+
+  const eqId: string = node.attrs.eqId || '';
+  const latex: string = node.attrs.latex || '';
+  const numbered: boolean = node.attrs.numbered !== false;
+  const analyzed = ctx.equationMap?.get(eqId);
+
+  const rendered = useMemo(() => {
+    if (!latex.trim()) return { html: '', error: null as string | null };
+    try {
+      return {
+        html: katex.renderToString(latex, { displayMode: true, throwOnError: true }),
+        error: null,
+      };
+    } catch (err: any) {
+      return {
+        html: katex.renderToString(latex, { displayMode: true, throwOnError: false }),
+        error: err?.message || 'LaTeX syntax warning',
+      };
+    }
+  }, [latex]);
+
+  const handleOpenEdit = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const pos = typeof getPos === 'function' ? getPos() : -1;
+    if (ctx.onEditEquation && typeof pos === 'number' && pos >= 0) {
+      ctx.onEditEquation({ mode: 'block', latex, numbered, eqId, nodePos: pos });
+    }
+  };
+
+  return (
+    <NodeViewWrapper
+      as="div"
+      className={`ms-math-block group relative my-4 px-4 py-3 rounded-lg border transition-all select-none ${
+        selected
+          ? 'border-teal-500 ring-2 ring-teal-200 bg-teal-50/35'
+          : 'border-slate-200 hover:border-teal-300 bg-slate-50/50'
+      }`}
+      contentEditable={false}
+    >
+      {/* Top hover toolbar */}
+      <div className="flex items-center justify-between gap-2 mb-1 opacity-75 group-hover:opacity-100 transition-opacity text-[11px]">
+        <div className="flex items-center gap-1.5 text-slate-600">
+          <Sigma className="w-3.5 h-3.5 text-teal-600" />
+          <span className="font-semibold">
+            {numbered && analyzed?.number ? `Eq. (${analyzed.number})` : isEn ? 'Equation' : '数式ブロック'}
+          </span>
+          <span className="px-1.5 py-0.5 rounded bg-teal-50 border border-teal-200 text-teal-700 text-[10px] font-medium">
+            {isEn ? 'Word Editable (OMML)' : 'Word編集可 (OMML)'}
+          </span>
+        </div>
+
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={handleOpenEdit}
+            className="px-2 py-0.5 rounded bg-teal-600 hover:bg-teal-700 text-white text-[10.5px] font-semibold flex items-center gap-1 transition-colors"
+            title={isEn ? 'Edit LaTeX equation' : 'LaTeX数式を編集'}
+          >
+            <Edit3 className="w-3 h-3" />
+            <span>{isEn ? 'Edit' : '編集'}</span>
+          </button>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              updateAttributes({ numbered: !numbered });
+            }}
+            className={`px-1.5 py-0.5 rounded border text-[10.5px] font-medium flex items-center gap-0.5 transition-colors ${
+              numbered
+                ? 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
+                : 'bg-slate-100 border-slate-200 text-slate-400 hover:text-slate-600'
+            }`}
+            title={isEn ? 'Toggle right-aligned equation number (1)' : '数式番号 (1) の表示 ON/OFF'}
+          >
+            <Hash className="w-3 h-3" />
+            <span>{numbered ? (isEn ? 'Num ON' : '番号ON') : (isEn ? 'Num OFF' : '番号OFF')}</span>
+          </button>
+          {numbered && ctx.onInsertCrossRefForEquation && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                ctx.onInsertCrossRefForEquation!(eqId);
+              }}
+              className="px-1.5 py-0.5 rounded bg-violet-50 hover:bg-violet-100 border border-violet-200 text-violet-700 text-[10.5px] font-medium flex items-center gap-0.5 transition-colors"
+              title={isEn ? 'Insert cross-reference to this equation' : 'この数式への相互参照 (Eq. N) を本文に挿入'}
+            >
+              <Link2 className="w-3 h-3" />
+              <span>{isEn ? 'Ref' : '参照'}</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              deleteNode();
+            }}
+            className="p-1 rounded hover:bg-red-100 text-slate-400 hover:text-red-600 transition-colors"
+            title={isEn ? 'Delete equation block' : '数式ブロックを削除'}
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </div>
+
+      {/* Rendered equation + right-aligned number */}
+      <div
+        onClick={handleOpenEdit}
+        className="flex items-center cursor-pointer py-1.5 px-2 rounded hover:bg-white/80 transition-colors"
+        title={isEn ? 'Click to edit LaTeX equation' : 'クリックして LaTeX 数式を編集'}
+      >
+        <div className="w-10 flex-shrink-0" />
+        <div className="flex-1 text-center overflow-x-auto text-slate-900">
+          {latex.trim() ? (
+            <div dangerouslySetInnerHTML={{ __html: rendered.html }} />
+          ) : (
+            <span className="text-xs text-slate-400 italic">
+              {isEn ? 'Click to enter LaTeX equation...' : 'クリックして LaTeX 数式を入力...'}
+            </span>
+          )}
+        </div>
+        <div className="w-10 flex-shrink-0 text-right text-sm font-serif text-slate-700">
+          {numbered && analyzed?.number ? `(${analyzed.number})` : ''}
+        </div>
+      </div>
+
+      {rendered.error && (
+        <div className="mt-1 text-[10.5px] text-amber-700 bg-amber-50 border border-amber-200 rounded px-2 py-0.5 font-mono truncate">
+          {rendered.error}
+        </div>
+      )}
+    </NodeViewWrapper>
+  );
+};
+
+export const MathBlockNode = Node.create({
+  name: 'mathBlock',
+  group: 'block',
+  atom: true,
+  draggable: true,
+  selectable: true,
+
+  addAttributes() {
+    return {
+      eqId: {
+        default: () => `eq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        parseHTML: el => el.getAttribute('data-eq-id') || `eq_${Date.now()}`,
+        renderHTML: attrs => ({ 'data-eq-id': attrs.eqId }),
+      },
+      latex: {
+        default: '',
+        parseHTML: el => el.getAttribute('data-latex') || el.textContent || '',
+        renderHTML: attrs => ({ 'data-latex': attrs.latex || '' }),
+      },
+      numbered: {
+        default: true,
+        parseHTML: el => el.getAttribute('data-numbered') !== 'false',
+        renderHTML: attrs => ({ 'data-numbered': attrs.numbered === false ? 'false' : 'true' }),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-type="math-block"]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['div', mergeAttributes(HTMLAttributes, { 'data-type': 'math-block' }), HTMLAttributes['data-latex'] || ''];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(MathBlockNodeView);
+  },
+});
+
+// ─── 5. Word-Editable Inline Math Node (LaTeX -> KaTeX + Inline Word OMML) ──
+
+const MathInlineNodeView: React.FC<NodeViewProps> = ({ node, selected, getPos }) => {
+  const { i18n: i18nInst } = useTranslation();
+  const isEn = i18nInst.language?.startsWith('en');
+  const ctx = useContext(ManuscriptEditorContext);
+  const latex: string = node.attrs.latex || '';
+
+  const html = useMemo(() => {
+    try {
+      return katex.renderToString(latex || 'x', { displayMode: false, throwOnError: false });
+    } catch {
+      return latex;
+    }
+  }, [latex]);
+
+  const handleClick = (e: React.MouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const pos = typeof getPos === 'function' ? getPos() : -1;
+    if (ctx.onEditEquation && typeof pos === 'number' && pos >= 0) {
+      ctx.onEditEquation({ mode: 'inline', latex, numbered: false, nodePos: pos });
+    }
+  };
+
+  return (
+    <NodeViewWrapper
+      as="span"
+      onClick={handleClick}
+      contentEditable={false}
+      title={`${latex}\n${isEn ? '(Click to edit inline equation — exports as editable Word OMML)' : '(クリックでインライン数式を編集 — Word 上で編集可能な OMML として出力)'}`}
+      className={`ms-math-inline inline-flex items-baseline cursor-pointer rounded px-1 mx-[1px] transition-all text-slate-900 ${
+        selected
+          ? 'bg-teal-100 ring-2 ring-teal-500'
+          : 'bg-teal-50/70 hover:bg-teal-100/80 border-b border-teal-300/80'
+      }`}
+    >
+      <span dangerouslySetInnerHTML={{ __html: html }} />
+    </NodeViewWrapper>
+  );
+};
+
+export const MathInlineNode = Node.create({
+  name: 'mathInline',
+  group: 'inline',
+  inline: true,
+  atom: true,
+  selectable: true,
+
+  addAttributes() {
+    return {
+      latex: {
+        default: '',
+        parseHTML: el => el.getAttribute('data-latex') || el.textContent || '',
+        renderHTML: attrs => ({ 'data-latex': attrs.latex || '' }),
+      },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'span[data-type="math-inline"]' }];
+  },
+
+  renderHTML({ HTMLAttributes }) {
+    return ['span', mergeAttributes(HTMLAttributes, { 'data-type': 'math-inline' }), HTMLAttributes['data-latex'] || ''];
+  },
+
+  addNodeView() {
+    return ReactNodeViewRenderer(MathInlineNodeView);
+  },
+});
+
+// ─── 6. Custom Section Start Marker Extension (independent of H1-H4) ────────
 
 export const SectionMarkerExtension = Extension.create({
   name: 'sectionMarker',

@@ -80,7 +80,7 @@ function describeArcBand(
   }
 }
 
-export const PlasmidMapSvg: React.FC<PlasmidMapSvgProps> = ({
+const PlasmidMapSvgInner: React.FC<PlasmidMapSvgProps> = ({
   name,
   length,
   seqType,
@@ -110,8 +110,22 @@ export const PlasmidMapSvg: React.FC<PlasmidMapSvgProps> = ({
   }, [restrictionSites, showRestrictionSites, uniqueCuttersOnly, seqType]);
 
   // Assign non-overlapping radial/vertical tracks for annotations
+  // Skip redundant `translation` bars on the overview map when a matching `cds` or `Exon` already marks the exact same locus
   const stackedAnnotations = useMemo(() => {
-    const sorted = [...annotations].sort((a, b) => a.start - b.start);
+    const coveredSpans = new Set(
+      annotations
+        .filter(
+          a =>
+            a.type === 'cds' ||
+            (a.type !== 'translation' &&
+              (/^ens_(?:cdna_)?exon_\d+$/i.test(a.id) || /\bexon\s*\d*/i.test(a.name)))
+        )
+        .map(a => `${a.start}:${a.end}:${a.strand}`)
+    );
+    const mapAnnotations = annotations.filter(
+      a => !(a.type === 'translation' && coveredSpans.has(`${a.start}:${a.end}:${a.strand}`))
+    );
+    const sorted = [...mapAnnotations].sort((a, b) => a.start - b.start);
     const tracksEnd: number[] = [];
     return sorted.map(ann => {
       const s = ann.start;
@@ -686,3 +700,5 @@ export const PlasmidMapSvg: React.FC<PlasmidMapSvgProps> = ({
     </div>
   );
 };
+
+export const PlasmidMapSvg = React.memo(PlasmidMapSvgInner);

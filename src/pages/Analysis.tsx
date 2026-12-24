@@ -2,13 +2,15 @@ import React, { useState, useEffect, useMemo, useRef, lazy, Suspense } from 'rea
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../api/client';
-import { Activity, AlertCircle, Clock, Microscope, Presentation, Dna } from 'lucide-react';
+import { Activity, AlertCircle, Clock, Microscope, Presentation, Dna, BarChart3, Layers } from 'lucide-react';
 
 const ImageProcessor = lazy(() => import('../components/analysis/ImageProcessor'));
 const SlideStudio = lazy(() => import('../components/analysis/SlideStudio'));
+const GraphStudio = lazy(() => import('../components/analysis/GraphStudio'));
 const SequenceStudio = lazy(() => import('../components/analysis/sequence/SequenceStudio'));
+const GenomeBrowserStudio = lazy(() => import('../components/analysis/genome/GenomeBrowserStudio'));
 
-type AnalysisTab = 'duration' | 'image' | 'slides' | 'sequence';
+type AnalysisTab = 'duration' | 'image' | 'slides' | 'sequence' | 'genome';
 
 export default function Analysis() {
   const { t, i18n } = useTranslation();
@@ -18,33 +20,53 @@ export default function Analysis() {
 
   const isImageTab = location.pathname.includes('/image_analysis') || location.pathname.includes('/image');
   const isSlidesTab = location.pathname.includes('/slides') || location.pathname.includes('/slide');
+  const isGenomeTab = location.pathname.includes('/genome') || location.pathname.includes('/igv');
   const isSequenceTab = location.pathname.includes('/sequence') || location.pathname.includes('/dna');
-  const activeTab: AnalysisTab = isSequenceTab ? 'sequence' : (isSlidesTab ? 'slides' : (isImageTab ? 'image' : 'duration'));
+  const activeTab: AnalysisTab = isGenomeTab
+    ? 'genome'
+    : isSequenceTab
+    ? 'sequence'
+    : isSlidesTab
+    ? 'slides'
+    : isImageTab
+    ? 'image'
+    : 'duration';
 
   const [protocols, setProtocols] = useState<any[]>([]);
   const [selectedProtocol, setSelectedProtocol] = useState<string>('');
   const [experiments, setExperiments] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [visibleBlocks, setVisibleBlocks] = useState<Record<string, boolean>>({});
+  const [slidesSubMode, setSlidesSubMode] = useState<'slide' | 'graph'>('slide');
+  const [pendingInsertedGraph, setPendingInsertedGraph] = useState<{
+    nonce: number;
+    dataUrl: string;
+    aspect: number;
+    title?: string;
+  } | null>(null);
+
+  const loadedDurationProtocolsRef = useRef(false);
 
   useEffect(() => {
+    if (activeTab !== 'duration' || loadedDurationProtocolsRef.current) return;
+    loadedDurationProtocolsRef.current = true;
     api.get<any[]>('/analysis/protocols')
       .then(res => {
         setProtocols(res);
         if (res.length > 0) setSelectedProtocol(res[0].id.toString());
       })
       .catch(console.error);
-  }, []);
+  }, [activeTab]);
 
   useEffect(() => {
-    if (!selectedProtocol) return;
+    if (activeTab !== 'duration' || !selectedProtocol) return;
     setLoading(true);
     setVisibleBlocks({});
     api.get<any[]>(`/analysis/duration/${selectedProtocol}`)
       .then(res => setExperiments(res))
       .catch(console.error)
       .finally(() => setLoading(false));
-  }, [selectedProtocol]);
+  }, [activeTab, selectedProtocol]);
 
   // Group by block
   const analysisData = useMemo(() => {
@@ -171,8 +193,10 @@ export default function Analysis() {
               : activeTab === 'image'
               ? t('analysis.imageSubtitle', isEn ? 'Outline regions of interest on images for labeling and quantitative analysis.' : '画像上の対象を囲み、ラベリング・定量分析を行います。')
               : activeTab === 'slides'
-              ? t('analysis.slidesSubtitle', isEn ? 'Create presentation slides and life-science figures with .pptx export.' : 'プレゼンテーション用スライドの作成・生命科学者向けの作図と.pptx出力を行います。')
-              : t('analysis.sequenceSubtitle', isEn ? 'Manage linear/circular DNA and protein sequences, annotations, primer design (Inventory DB sync), restriction enzymes, codon optimization, and .ab1 trace alignment.' : 'DNA（直鎖・環状プラスミド）・タンパク質配列の管理、アノテーション、プライマー設計（在庫DB連携）、制限酵素・コドン最適化・.ab1照合を行います。')}
+              ? t('analysis.slidesSubtitle', isEn ? 'Create presentation slides, BioRender-style diagrams, and publication statistical plots (t-test / ANOVA & Tukey a,b,c / qPCR ΔΔCt) with .pptx, SVG, and PNG export.' : 'プレゼンテーション用スライドの作成・生命科学向け作図・統計グラフ作成（t検定 / ANOVA・Tukey a,b,c / qPCR ΔΔCt）と .pptx / SVG / PNG 出力を行います。')
+              : activeTab === 'genome'
+              ? t('analysis.genomeSubtitle', isEn ? 'Lightweight IGV-style local genome browser for multi-GB FASTA, BAM/CRAM (.bai/.csi), VCF/VCF.gz, GFF3/GTF, BED, and BigWig with direct NCBI BLAST & DNA Viewer integration.' : 'ローカル保存の大型ゲノム FASTA・BAM/CRAM（.bai/.csi）・VCF・GFF3/GTF・BED・BigWig を軽量に閲覧できる IGV 互換ビューア（NCBI BLAST・DNA Viewer 連携対応）。')
+              : t('analysis.sequenceSubtitle', isEn ? 'Manage linear/circular DNA and protein sequences, annotations, primer design (Inventory DB sync), restriction enzymes, codon optimization, NCBI BLAST, and .ab1 trace alignment.' : 'DNA（直鎖・環状プラスミド）・タンパク質配列の管理、アノテーション、プライマー設計（在庫DB連携）、制限酵素・コドン最適化・NCBI BLAST・.ab1照合を行います。')}
           </p>
         </div>
       </div>
@@ -180,6 +204,7 @@ export default function Analysis() {
       {/* Tab Navigation */}
       <div style={{
         display: 'flex',
+        flexWrap: 'wrap',
         gap: 0,
         marginBottom: 'var(--space-xl)',
         borderBottom: '2px solid var(--border-default)'
@@ -245,7 +270,7 @@ export default function Analysis() {
           }}
         >
           <Presentation size={16} />
-          <span>{t('analysis.tabSlides', isEn ? 'Slide Studio (PPTX)' : 'スライド作成 (PPTX)')}</span>
+          <span>{t('analysis.tabSlides', isEn ? 'Slides & Figures' : 'スライド・作図')}</span>
         </button>
         <button
           onClick={() => navigate('/analysis/sequence')}
@@ -267,6 +292,27 @@ export default function Analysis() {
         >
           <Dna size={16} />
           <span>{t('analysis.tabSequence', 'DNA / Protein Viewer')}</span>
+        </button>
+        <button
+          onClick={() => navigate('/analysis/genome')}
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 'var(--space-xs)',
+            padding: 'var(--space-sm) var(--space-lg)',
+            border: 'none',
+            borderBottom: activeTab === 'genome' ? '2px solid var(--color-primary)' : '2px solid transparent',
+            marginBottom: '-2px',
+            background: 'none',
+            color: activeTab === 'genome' ? 'var(--color-primary)' : 'var(--text-secondary)',
+            fontWeight: activeTab === 'genome' ? 'var(--font-weight-semibold)' : 'var(--font-weight-normal)',
+            fontSize: 'var(--font-size-sm)',
+            cursor: 'pointer',
+            transition: 'all 0.2s ease'
+          }}
+        >
+          <Layers size={16} />
+          <span>{t('analysis.tabGenome', isEn ? 'Genome Viewer (IGV)' : 'ゲノムビューア (IGV)')}</span>
         </button>
       </div>
 
@@ -338,17 +384,119 @@ export default function Analysis() {
         </Suspense>
       )}
 
-      {/* Slide Studio Tab (PowerPoint & Life Science Drawing) */}
+      {/* Slides & Figures Tab (Slide Studio + Integrated Graph & Stats Studio) */}
       {activeTab === 'slides' && (
-        <Suspense fallback={<div className="card" style={{ padding: 'var(--space-xl)', textAlign: 'center' }}>{t('common.loading', isEn ? 'Loading...' : '読み込み中...')}</div>}>
-          <SlideStudio />
-        </Suspense>
+        <div>
+          {/* Integrated Sub-Mode Switcher */}
+          <div
+            style={{
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+              marginBottom: 'var(--space-md)',
+              padding: '6px 10px',
+              borderRadius: 'var(--border-radius-lg)',
+              background: 'var(--bg-surface)',
+              border: '1px solid var(--border-default)',
+            }}
+          >
+            <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
+              <button
+                type="button"
+                onClick={() => setSlidesSubMode('slide')}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 14px',
+                  borderRadius: 'var(--border-radius-md)',
+                  border: slidesSubMode === 'slide' ? '1px solid var(--color-primary)' : '1px solid transparent',
+                  background: slidesSubMode === 'slide' ? 'var(--color-primary)' : 'transparent',
+                  color: slidesSubMode === 'slide' ? '#FFFFFF' : 'var(--text-secondary)',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  transition: 'all 150ms cubic-bezier(0.16, 1, 0.3, 1)',
+                }}
+              >
+                <Presentation size={15} />
+                <span>{isEn ? 'Slide Canvas & Bio-Illustration' : 'スライド編集・バイオ作図'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setSlidesSubMode('graph')}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '6px',
+                  padding: '6px 14px',
+                  borderRadius: 'var(--border-radius-md)',
+                  border: slidesSubMode === 'graph' ? '1px solid var(--color-primary)' : '1px solid transparent',
+                  background: slidesSubMode === 'graph' ? 'var(--color-primary)' : 'transparent',
+                  color: slidesSubMode === 'graph' ? '#FFFFFF' : 'var(--text-secondary)',
+                  fontSize: '0.82rem',
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  transition: 'all 150ms cubic-bezier(0.16, 1, 0.3, 1)',
+                }}
+              >
+                <BarChart3 size={15} />
+                <span>
+                  {isEn
+                    ? 'Graph & Stats Studio (Tukey / t-test / qPCR)'
+                    : 'グラフ・統計スタジオ (Tukey / t検定 / qPCR)'}
+                </span>
+              </button>
+            </div>
+            <span style={{ fontSize: '0.75rem', color: 'var(--text-tertiary)' }}>
+              {slidesSubMode === 'graph'
+                ? isEn
+                  ? 'Created plots can be inserted directly onto your active slide in one click'
+                  : '作成した統計グラフはワンクリックで現在のスライドへ直接挿入できます'
+                : isEn
+                ? 'Switch to Graph Studio anytime — your slide deck stays intact'
+                : 'グラフスタジオへ切り替えても編集中のスライドは保持されます'}
+            </span>
+          </div>
+
+          <Suspense
+            fallback={
+              <div className="card" style={{ padding: 'var(--space-xl)', textAlign: 'center' }}>
+                {t('common.loading', isEn ? 'Loading...' : '読み込み中...')}
+              </div>
+            }
+          >
+            <div style={{ display: slidesSubMode === 'slide' ? 'block' : 'none' }}>
+              <SlideStudio
+                pendingInsertedGraph={pendingInsertedGraph}
+                onOpenGraphStudio={() => setSlidesSubMode('graph')}
+              />
+            </div>
+            <div style={{ display: slidesSubMode === 'graph' ? 'block' : 'none' }}>
+              <GraphStudio
+                onInsertToSlide={({ dataUrl, aspect, title }) => {
+                  setPendingInsertedGraph({ nonce: Date.now(), dataUrl, aspect, title });
+                  setSlidesSubMode('slide');
+                }}
+              />
+            </div>
+          </Suspense>
+        </div>
       )}
 
       {/* DNA / Protein Sequence Viewer Tab */}
       {activeTab === 'sequence' && (
         <Suspense fallback={<div className="card" style={{ padding: 'var(--space-xl)', textAlign: 'center' }}>{t('common.loading', isEn ? 'Loading...' : '読み込み中...')}</div>}>
           <SequenceStudio />
+        </Suspense>
+      )}
+
+      {/* Lightweight Local Genome Browser (IGV) Tab */}
+      {activeTab === 'genome' && (
+        <Suspense fallback={<div className="card" style={{ padding: 'var(--space-xl)', textAlign: 'center' }}>{t('common.loading', isEn ? 'Loading...' : '読み込み中...')}</div>}>
+          <GenomeBrowserStudio />
         </Suspense>
       )}
     </div>

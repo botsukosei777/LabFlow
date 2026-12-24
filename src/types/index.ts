@@ -271,16 +271,7 @@ export interface RoutineCompletion {
 
 // Settings
 export interface AppSettings {
-  smtp_preset: 'gmail' | 'outlook' | 'university' | 'custom';
-  smtp_host: string;
-  smtp_port: string;
-  smtp_user: string;
-  smtp_pass: string;
-  smtp_secure: string;
-  notification_email: string;
   language: 'ja' | 'en';
-  daily_email_time: string;
-  reminder_email_time: string;
   timezone: string;
 }
 

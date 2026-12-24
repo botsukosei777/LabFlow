@@ -28,6 +28,8 @@ export interface SeqAnnotation {
   notes?: string;
   /** For `type === 'translation'`: which reading frames (1, 2, 3) to render in the sequence grid */
   translationFrames?: Array<1 | 2 | 3>;
+  /** For `type === 'translation'`: 0-based cumulative amino acid offset from preceding exons */
+  translationAaOffset?: number;
 }
 
 export interface SeqPrimer {

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useCallback, useContext, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
+import 'katex/dist/katex.min.css';
 import { useEditor, EditorContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
 import Superscript from '@tiptap/extension-superscript';
@@ -18,7 +19,7 @@ import {
   Image as ImageIcon, Link2, Highlighter, Undo2, Redo2, PanelLeft, PanelRight,
   CheckCircle2, Circle, Sparkles, AlertTriangle, RotateCcw, Columns, Eye,
   ListTree, Hash, FileDown, Minus, PlusSquare, MinusSquare, NotebookPen, X, Edit3,
-  HardDrive, Cloud, Database, Bookmark
+  HardDrive, Cloud, Database, Bookmark, Sigma
 } from 'lucide-react';
 import { api } from '../../api/client';
 import i18nGlobal from '../../i18n';
@@ -36,8 +37,11 @@ import {
   CitationNode,
   CrossRefNode,
   FigureBlockNode,
+  MathBlockNode,
+  MathInlineNode,
   SectionMarkerExtension,
 } from './tiptapExtensions';
+import { EquationEditorModal } from './EquationEditorModal';
 import {
   NewManuscriptModal,
   SaveVersionModal,
@@ -98,6 +102,20 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
   const [lastSyncedAt, setLastSyncedAt] = useState('');
   const [storageModalOpen, setStorageModalOpen] = useState(false);
   const [dbTableModalOpen, setDbTableModalOpen] = useState(false);
+  const [equationModal, setEquationModal] = useState<{
+    isOpen: boolean;
+    mode: 'block' | 'inline';
+    latex: string;
+    numbered: boolean;
+    eqId?: string;
+    nodePos: number | null;
+  }>({
+    isOpen: false,
+    mode: 'block',
+    latex: '',
+    numbered: true,
+    nodePos: null,
+  });
 
   // Versions & Comments
   const [versions, setVersions] = useState<ManuscriptVersion[]>([]);
@@ -197,6 +215,8 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
       CitationNode,
       CrossRefNode,
       FigureBlockNode,
+      MathBlockNode,
+      MathInlineNode,
       SectionMarkerExtension,
     ],
     content: '<p></p>',
@@ -805,6 +825,84 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
     setShowCrossRefMenu(false);
   }, [editor]);
 
+  const handleOpenNewEquation = useCallback((mode: 'block' | 'inline' = 'block') => {
+    setEquationModal({
+      isOpen: true,
+      mode,
+      latex: '',
+      numbered: mode === 'block',
+      nodePos: null,
+    });
+  }, []);
+
+  const handleEditEquationNode = useCallback(
+    (params: { mode: 'block' | 'inline'; latex: string; numbered: boolean; eqId?: string; nodePos: number }) => {
+      setEquationModal({
+        isOpen: true,
+        mode: params.mode,
+        latex: params.latex,
+        numbered: params.numbered,
+        eqId: params.eqId,
+        nodePos: params.nodePos,
+      });
+    },
+    []
+  );
+
+  const handleSubmitEquation = useCallback(
+    (payload: { mode: 'block' | 'inline'; latex: string; numbered: boolean }) => {
+      if (!editor) return;
+      if (equationModal.nodePos !== null) {
+        const node = editor.state.doc.nodeAt(equationModal.nodePos);
+        if (node) {
+          const tr = editor.state.tr.setNodeMarkup(equationModal.nodePos, undefined, {
+            ...node.attrs,
+            latex: payload.latex,
+            ...(payload.mode === 'block' ? { numbered: payload.numbered } : {}),
+          });
+          editor.view.dispatch(tr);
+          setIsDirty(true);
+          addToast('success', isEn ? 'Equation updated' : '数式を更新しました');
+          return;
+        }
+      }
+      if (payload.mode === 'block') {
+        const eqId = `eq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        editor
+          .chain()
+          .focus()
+          .insertContent([
+            {
+              type: 'mathBlock',
+              attrs: { eqId, latex: payload.latex, numbered: payload.numbered },
+            },
+            { type: 'paragraph' },
+          ])
+          .run();
+        addToast(
+          'success',
+          isEn
+            ? 'Equation block inserted (exports as native editable Word equation)'
+            : '数式ブロックを挿入しました（Word出力時は編集可能なネイティブ数式になります）'
+        );
+      } else {
+        editor
+          .chain()
+          .focus()
+          .insertContent({
+            type: 'mathInline',
+            attrs: { latex: payload.latex },
+          })
+          .run();
+        addToast(
+          'success',
+          isEn ? 'Inline equation inserted' : 'インライン数式を挿入しました'
+        );
+      }
+    },
+    [editor, equationModal.nodePos, addToast, isEn]
+  );
+
   // ─── Section Start Point Controls ─────────────────────────────────────────
   const applySectionAtPos = useCallback(
     (blockPos: number, level: 0 | 1 | 2 | 3 | 4 | null, customTitle?: string | null) => {
@@ -930,14 +1028,26 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
       literatureMap,
       citationStyle,
       figureMap: analysis.figureMap,
+      equationMap: analysis.equationMap,
       onClickCitation: (_litIds: number[], pos: number) => {
         setEditingCitationPos(pos);
         setCitationPickerOpen(true);
       },
       onOpenLitPdf: handleOpenLitPdfInSplit,
       onInsertCrossRefForFigure: handleInsertCrossRef,
+      onInsertCrossRefForEquation: handleInsertCrossRef,
+      onEditEquation: handleEditEquationNode,
     }),
-    [analysis.idToSeqMap, analysis.figureMap, literatureMap, citationStyle, handleOpenLitPdfInSplit, handleInsertCrossRef]
+    [
+      analysis.idToSeqMap,
+      analysis.figureMap,
+      analysis.equationMap,
+      literatureMap,
+      citationStyle,
+      handleOpenLitPdfInSplit,
+      handleInsertCrossRef,
+      handleEditEquationNode,
+    ]
   );
 
   // Filtered lists
@@ -2268,6 +2378,20 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
 
                   <button
                     type="button"
+                    onClick={() => handleOpenNewEquation('block')}
+                    className="px-2 py-1 rounded bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/40 text-violet-200 font-semibold flex items-center gap-1"
+                    title={
+                      isEn
+                        ? 'Insert Word-editable LaTeX equation block or inline equation (native OMML)'
+                        : 'Word上で編集可能な LaTeX 数式ブロック／インライン数式を挿入 (ネイティブOMML出力対応)'
+                    }
+                  >
+                    <Sigma className="w-3.5 h-3.5" />
+                    <span className="text-[11px]">{isEn ? 'Equation' : '数式'}</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={() => setDbTableModalOpen(true)}
                     className="px-2 py-1 rounded bg-cyan-500/20 hover:bg-cyan-500/30 border border-cyan-400/40 text-cyan-200 font-semibold flex items-center gap-1"
                     title={isEn ? 'Filter & insert a table from Inventory Custom Databases' : '在庫管理のカスタムデータベースから多段抽出して表を挿入'}
@@ -2292,24 +2416,44 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
                         className="absolute left-0 top-full mt-1 w-64 bg-[#1c2331] border border-white/15 rounded-xl shadow-2xl py-1 z-50 max-h-60 overflow-y-auto"
                         onMouseLeave={() => setShowCrossRefMenu(false)}
                       >
-                        {analysis.figures.length === 0 ? (
+                        {analysis.figures.length === 0 &&
+                        analysis.equations.filter(eq => eq.numbered).length === 0 ? (
                           <div className="px-3 py-2 text-[11px] text-gray-400">
-                            {isEn ? 'Insert a Figure/Table block first using the "Figure" button' : '先に「図表」ボタンから図表ブロックを挿入してください'}
+                            {isEn
+                              ? 'Insert a Figure/Table or numbered Equation block first'
+                              : '先に「図表」または番号付き「数式」ブロックを挿入してください'}
                           </div>
                         ) : (
-                          analysis.figures.map(fig => (
-                            <button
-                              key={fig.figId}
-                              type="button"
-                              onClick={() => handleInsertCrossRef(fig.figId)}
-                              className="w-full text-left px-3 py-1.5 hover:bg-white/10 text-xs flex flex-col"
-                            >
-                              <span className="font-bold text-emerald-300">{fig.shortLabel}</span>
-                              <span className="text-[10px] text-gray-400 truncate">
-                                {fig.caption || (isEn ? '(No caption)' : '(キャプションなし)')}
-                              </span>
-                            </button>
-                          ))
+                          <>
+                            {analysis.figures.map(fig => (
+                              <button
+                                key={fig.figId}
+                                type="button"
+                                onClick={() => handleInsertCrossRef(fig.figId)}
+                                className="w-full text-left px-3 py-1.5 hover:bg-white/10 text-xs flex flex-col"
+                              >
+                                <span className="font-bold text-emerald-300">{fig.shortLabel}</span>
+                                <span className="text-[10px] text-gray-400 truncate">
+                                  {fig.caption || (isEn ? '(No caption)' : '(キャプションなし)')}
+                                </span>
+                              </button>
+                            ))}
+                            {analysis.equations
+                              .filter(eq => eq.numbered)
+                              .map(eq => (
+                                <button
+                                  key={eq.eqId}
+                                  type="button"
+                                  onClick={() => handleInsertCrossRef(eq.eqId)}
+                                  className="w-full text-left px-3 py-1.5 hover:bg-white/10 text-xs flex flex-col border-t border-white/5"
+                                >
+                                  <span className="font-bold text-violet-300">{eq.shortLabel}</span>
+                                  <span className="text-[10px] text-gray-400 font-mono truncate">
+                                    {eq.latex}
+                                  </span>
+                                </button>
+                              ))}
+                          </>
                         )}
                       </div>
                     )}
@@ -3000,6 +3144,16 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
         isOpen={figureModalOpen}
         onClose={() => setFigureModalOpen(false)}
         onInsert={handleInsertFigure}
+      />
+
+      <EquationEditorModal
+        isOpen={equationModal.isOpen}
+        initialMode={equationModal.mode}
+        initialLatex={equationModal.latex}
+        initialNumbered={equationModal.numbered}
+        isEditing={equationModal.nodePos !== null}
+        onClose={() => setEquationModal(prev => ({ ...prev, isOpen: false }))}
+        onSubmit={handleSubmitEquation}
       />
 
       <CitationAssistModal

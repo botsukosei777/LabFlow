@@ -69,6 +69,7 @@ export default function Inventory() {
     handleSyncAll();
 
     const interval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
       handleSyncAll();
     }, 5 * 60 * 1000);
 

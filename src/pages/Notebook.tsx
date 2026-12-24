@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback, useContext } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useContext, lazy, Suspense } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { Book, Plus, Trash2, Calendar as CalendarIcon, FileText, Check, X, Search, Tag, FlaskConical, FileTerminal, Printer, ChevronDown, ChevronRight, Clock, History, BookOpen, Sparkles, Quote, Target, CheckSquare, ListTree, Grid2X2, Columns2, WrapText, PenLine, Eye, Table, Database } from 'lucide-react';
@@ -9,7 +9,9 @@ import { DayPicker } from 'react-day-picker';
 import 'react-day-picker/dist/style.css';
 import { format, subDays, isSameDay } from 'date-fns';
 import { DocumentManager } from '../components/notebook/DocumentManager';
-import { ManuscriptStudio } from '../components/manuscript/ManuscriptStudio';
+const ManuscriptStudio = lazy(() =>
+  import('../components/manuscript/ManuscriptStudio').then(m => ({ default: m.ManuscriptStudio }))
+);
 import { DbTableInsertModal } from '../components/shared/DbTableInsertModal';
 import { GeminiAssistModal } from '../components/shared/GeminiAssistModal';
 import { PrintNotesModal } from '../components/notebook/PrintNotesModal';
@@ -899,7 +901,15 @@ export default function Notebook() {
       </div>
 
       {activeWorkspaceTab === 'manuscript' ? (
-        <ManuscriptStudio literatures={literatures} notebooks={notes} />
+        <Suspense
+          fallback={
+            <div className="flex items-center justify-center py-20 text-sm text-gray-400">
+              {isEn ? 'Loading Paper Editor...' : '論文エディタを読み込み中...'}
+            </div>
+          }
+        >
+          <ManuscriptStudio literatures={literatures} notebooks={notes} />
+        </Suspense>
       ) : (
         <>
       {/* ─── Upper Section: Experiment Notebook ─── */}

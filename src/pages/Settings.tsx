@@ -415,19 +415,6 @@ export default function Settings() {
     setSettings(prev => ({ ...prev, [key]: value }));
   };
 
-  const presetChanged = (preset: string) => {
-    const presets: Record<string, { host: string; port: string }> = {
-      gmail: { host: 'smtp.gmail.com', port: '587' },
-      outlook: { host: 'smtp-mail.outlook.com', port: '587' },
-      university: { host: '', port: '587' },
-      custom: { host: '', port: '587' },
-    };
-    const p = presets[preset];
-    if (p) {
-      setSettings(prev => ({ ...prev, smtp_preset: preset, smtp_host: p.host, smtp_port: p.port }));
-    }
-  };
-
   return (
     <div className="animate-fade-in">
       <div className="page-header">

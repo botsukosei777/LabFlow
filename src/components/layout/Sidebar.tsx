@@ -19,6 +19,7 @@ import {
   Library,
   FileText,
   CheckSquare,
+  Search,
 } from 'lucide-react';
 import SidebarAlerts from './SidebarAlerts';
 import { LabFlowLogoBadge, useSeasonalEvent } from '../shared/LabFlowLogo';
@@ -56,6 +57,17 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
     navigate('/login');
   };
 
+  const handleOpenCommandPalette = () => {
+    window.dispatchEvent(new CustomEvent('labflow-open-command-palette'));
+  };
+
+  const isMac =
+    typeof navigator !== 'undefined' && /Mac|iPod|iPhone|iPad/i.test(navigator.platform);
+  const shortcutBadge = isMac ? '⌘K' : 'Ctrl K';
+  const searchTooltip = isEn
+    ? `Search (${isMac ? 'Cmd+K' : 'Ctrl+K'})`
+    : `検索 (${isMac ? 'Cmd+K' : 'Ctrl+K'})`;
+
   return (
     <aside className="sidebar">
       <div className="sidebar-header">
@@ -69,6 +81,81 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
             {seasonalEvent.id !== 'default' ? (isEn ? seasonalEvent.labelEn : seasonalEvent.labelJa) : 'v3.0'}
           </span>
         </span>
+      </div>
+
+      <div style={{ padding: '10px 10px 2px' }}>
+        {collapsed ? (
+          <button
+            type="button"
+            className="sidebar-nav-item"
+            onClick={handleOpenCommandPalette}
+            title={searchTooltip}
+            aria-label={searchTooltip}
+            style={{
+              justifyContent: 'center',
+              padding: '8px 0',
+              border: '1px solid rgba(128, 128, 128, 0.26)',
+              background: 'rgba(128, 128, 128, 0.08)',
+            }}
+          >
+            <Search size={17} style={{ width: 17, height: 17 }} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="sidebar-nav-item"
+            onClick={handleOpenCommandPalette}
+            title={searchTooltip}
+            aria-label={searchTooltip}
+            style={{
+              justifyContent: 'space-between',
+              gap: '8px',
+              padding: '7px 10px',
+              border: '1px solid rgba(128, 128, 128, 0.26)',
+              background: 'rgba(128, 128, 128, 0.08)',
+            }}
+          >
+            <span
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '8px',
+                minWidth: 0,
+                overflow: 'hidden',
+              }}
+            >
+              <Search size={15} style={{ width: 15, height: 15, flexShrink: 0, opacity: 0.85 }} />
+              <span
+                style={{
+                  fontSize: '0.78rem',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                  opacity: 0.9,
+                }}
+              >
+                {isEn ? 'Search anything...' : '検索・配列検索...'}
+              </span>
+            </span>
+            <kbd
+              style={{
+                fontSize: '0.68rem',
+                fontFamily: 'var(--font-mono)',
+                fontWeight: 600,
+                padding: '1px 5px',
+                borderRadius: '4px',
+                border: '1px solid rgba(128, 128, 128, 0.28)',
+                background: 'rgba(128, 128, 128, 0.12)',
+                color: 'inherit',
+                opacity: 0.85,
+                flexShrink: 0,
+                lineHeight: 1.35,
+              }}
+            >
+              {shortcutBadge}
+            </kbd>
+          </button>
+        )}
       </div>
 
       <nav className="sidebar-nav">

@@ -74,8 +74,11 @@ export default function Polls() {
     // Initial sync
     syncTeamPolls();
 
-    // Auto-sync polling every 5 minutes (for incoming team polls)
-    const syncInterval = setInterval(syncTeamPolls, 5 * 60 * 1000);
+    // Auto-sync polling every 5 minutes (for incoming team polls; skip while tab is backgrounded)
+    const syncInterval = setInterval(() => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      syncTeamPolls();
+    }, 5 * 60 * 1000);
     
     return () => clearInterval(syncInterval);
   }, []);

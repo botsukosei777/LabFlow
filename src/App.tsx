@@ -105,6 +105,7 @@ export default function App() {
                     <Route path="/analysis/image_analysis" element={<Analysis />} />
                     <Route path="/analysis/slides" element={<Analysis />} />
                     <Route path="/analysis/sequence" element={<Analysis />} />
+                    <Route path="/analysis/genome" element={<Analysis />} />
                     <Route path="/analysis/:tab" element={<Analysis />} />
                     <Route path="/literature" element={<Literature />} />
                     <Route path="/milestones" element={<Milestones />} />

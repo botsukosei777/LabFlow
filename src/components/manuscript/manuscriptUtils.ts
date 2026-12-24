@@ -1,3 +1,4 @@
+import katex from 'katex';
 import type { LiteratureItem } from '../../types';
 import {
   CITATION_STYLES,
@@ -72,6 +73,15 @@ export interface AnalyzedFigure {
   src: string;
 }
 
+export interface AnalyzedEquation {
+  eqId: string;
+  number: number; // 1-based for numbered equations, 0 for unnumbered
+  latex: string;
+  numbered: boolean;
+  shortLabel: string; // e.g. "Eq. 1"
+  fullLabel: string;  // e.g. "Equation (1)"
+}
+
 export interface OutlineHeading {
   id: string;
   index: number;
@@ -104,6 +114,8 @@ export interface AnalyzedManuscript {
   }>;
   figures: AnalyzedFigure[];
   figureMap: Map<string, AnalyzedFigure>;
+  equations: AnalyzedEquation[];
+  equationMap: Map<string, AnalyzedEquation>;
   headings: OutlineHeading[];
   sectionWordCounts: SectionWordCount[];
   totalWords: number;
@@ -152,6 +164,8 @@ export function analyzeManuscriptHtml(
   const orderedLitIds: number[] = [];
   const figures: AnalyzedFigure[] = [];
   const figureMap = new Map<string, AnalyzedFigure>();
+  const equations: AnalyzedEquation[] = [];
+  const equationMap = new Map<string, AnalyzedEquation>();
   const headings: OutlineHeading[] = [];
   const sectionWordCounts: SectionWordCount[] = [];
 
@@ -162,6 +176,8 @@ export function analyzeManuscriptHtml(
       bibliographyItems: [],
       figures,
       figureMap,
+      equations,
+      equationMap,
       headings,
       sectionWordCounts,
       totalWords: 0,
@@ -181,6 +197,8 @@ export function analyzeManuscriptHtml(
       bibliographyItems: [],
       figures,
       figureMap,
+      equations,
+      equationMap,
       headings,
       sectionWordCounts,
       totalWords: 0,
@@ -226,6 +244,26 @@ export function analyzeManuscriptHtml(
     const fig: AnalyzedFigure = { figId, kind, number: num, shortLabel, fullLabel, caption, src };
     figures.push(fig);
     figureMap.set(figId, fig);
+  });
+
+  // 2b. Scan math equation blocks in document order
+  let eqCounter = 0;
+  const eqEls = root.querySelectorAll('div[data-type="math-block"]');
+  eqEls.forEach((el, idx) => {
+    const eqId = el.getAttribute('data-eq-id') || `eq-${idx + 1}`;
+    const latex = el.getAttribute('data-latex') || '';
+    const numbered = el.getAttribute('data-numbered') !== 'false';
+    const num = numbered ? ++eqCounter : 0;
+    const eq: AnalyzedEquation = {
+      eqId,
+      number: num,
+      latex,
+      numbered,
+      shortLabel: numbered ? `Eq. ${num}` : 'Eq.',
+      fullLabel: numbered ? `Equation (${num})` : 'Equation',
+    };
+    equations.push(eq);
+    equationMap.set(eqId, eq);
   });
 
   // 3. Scan manual section markers & headings for outline + section word counts
@@ -338,6 +376,24 @@ export function analyzeManuscriptHtml(
   const totalWords = sectionWordCounts.reduce((acc, s) => acc + s.words, 0);
   const totalChars = sectionWordCounts.reduce((acc, s) => acc + s.chars, 0);
 
+  // Roll up descendant subsection counts into parent sections
+  // (e.g. L1 includes all following L2-L4 until the next L1; L2 includes L3-L4 until the next L1/L2)
+  const ownCounts = sectionWordCounts.map(s => ({ words: s.words, chars: s.chars }));
+  for (let i = 0; i < sectionWordCounts.length; i++) {
+    const parent = sectionWordCounts[i]!;
+    if (parent.level <= 0) continue; // Preamble is not a parent container
+    let sumWords = ownCounts[i]!.words;
+    let sumChars = ownCounts[i]!.chars;
+    for (let j = i + 1; j < sectionWordCounts.length; j++) {
+      const child = sectionWordCounts[j]!;
+      if (child.level <= parent.level) break;
+      sumWords += ownCounts[j]!.words;
+      sumChars += ownCounts[j]!.chars;
+    }
+    parent.words = sumWords;
+    parent.chars = sumChars;
+  }
+
   // 4. Build bibliography
   const styleDef = CITATION_STYLES.find(s => s.id === styleId) || CITATION_STYLES[0]!;
   const citedItems = orderedLitIds.map(id => ({
@@ -385,6 +441,8 @@ export function analyzeManuscriptHtml(
     bibliographyItems,
     figures,
     figureMap,
+    equations,
+    equationMap,
     headings,
     sectionWordCounts,
     totalWords,
@@ -431,13 +489,60 @@ export function resolveManuscriptHtmlForOutput(
     el.replaceWith(span);
   });
 
-  // Replace cross-ref nodes with resolved labels
+  // Replace cross-ref nodes with resolved labels (supports both Figures/Tables and Equations)
   root.querySelectorAll('span[data-type="cross-ref"]').forEach(el => {
     const targetId = el.getAttribute('data-target-fig-id') || '';
     const fig = analysis.figureMap.get(targetId);
+    const eq = analysis.equationMap.get(targetId);
     const span = doc.createElement('span');
     span.className = 'resolved-cross-ref';
-    span.textContent = fig ? fig.shortLabel : '[Ref?]';
+    span.textContent = fig ? fig.shortLabel : eq ? eq.shortLabel : '[Ref?]';
+    el.replaceWith(span);
+  });
+
+  // Render display equation blocks via KaTeX for crisp vector PDF output
+  root.querySelectorAll('div[data-type="math-block"]').forEach(el => {
+    const eqId = el.getAttribute('data-eq-id') || '';
+    const latex = el.getAttribute('data-latex') || '';
+    const eq = analysis.equationMap.get(eqId);
+    const wrapper = doc.createElement('div');
+    wrapper.className = 'ms-print-equation';
+
+    const expr = doc.createElement('div');
+    expr.className = 'ms-print-equation-body';
+    try {
+      expr.innerHTML = katex.renderToString(latex || '\\text{ }', {
+        displayMode: true,
+        throwOnError: false,
+      });
+    } catch {
+      expr.textContent = latex;
+    }
+    wrapper.appendChild(expr);
+
+    if (eq?.numbered && eq.number > 0) {
+      const numEl = doc.createElement('div');
+      numEl.className = 'ms-print-equation-num';
+      numEl.textContent = `(${eq.number})`;
+      wrapper.appendChild(numEl);
+    }
+
+    el.replaceWith(wrapper);
+  });
+
+  // Render inline equation nodes via KaTeX for crisp vector PDF output
+  root.querySelectorAll('span[data-type="math-inline"]').forEach(el => {
+    const latex = el.getAttribute('data-latex') || '';
+    const span = doc.createElement('span');
+    span.className = 'ms-print-math-inline';
+    try {
+      span.innerHTML = katex.renderToString(latex || '\\text{ }', {
+        displayMode: false,
+        throwOnError: false,
+      });
+    } catch {
+      span.textContent = latex;
+    }
     el.replaceWith(span);
   });
 

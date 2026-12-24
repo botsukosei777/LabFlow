@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useMemo, useCallback, useContext, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useContext, useRef, useDeferredValue } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useLocation } from 'react-router-dom';
 import {
   Dna, Plus, Search, Upload, Download, Save, Trash2, Copy, Edit3,
   Circle, Minus, PanelLeft, PanelRight, ChevronLeft, ChevronRight,
   ChevronDown, Folder, FolderOpen, FolderPlus, FolderInput, Sparkles, X,
-  Globe, ExternalLink, FileUp, Loader2, Undo2
+  Globe, ExternalLink, FileUp, Loader2, Undo2, Database, GitBranch
 } from 'lucide-react';
 import { api } from '../../../api/client';
 import { ToastContext } from '../../../App';
@@ -28,6 +29,8 @@ import {
   editSequenceWithAnnotations,
   exportToFasta,
   exportToGenBank,
+  extractFullExonTranslation,
+  extractSubsequence,
   findRestrictionSites,
   loadCustomRestrictionEnzymes,
   mapPrimersToDna,
@@ -43,10 +46,14 @@ import { PlasmidMapSvg } from './PlasmidMapSvg';
 import { SequenceGridView } from './SequenceGridView';
 import { SequenceToolTabs, type SequenceToolTabId } from './SequenceToolTabs';
 import { GeminiAssistModal } from '../../shared/GeminiAssistModal';
+import { EnsemblImportPanel } from './EnsemblImportPanel';
+import { NcbiBlastModal } from './NcbiBlastModal';
+import { Gff3ExportModal } from './Gff3ExportModal';
 
 export default function SequenceStudio() {
   const { i18n } = useTranslation();
   const isEn = i18n.language?.startsWith('en');
+  const location = useLocation();
   const { addToast } = useContext(ToastContext);
 
   // Library & Project Folders state
@@ -55,6 +62,20 @@ export default function SequenceStudio() {
   const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set(['__uncategorized__']));
   const [activeFolderName, setActiveFolderName] = useState<string>('');
   const [draggingSeqId, setDraggingSeqId] = useState<number | null>(null);
+  const [showGff3Modal, setShowGff3Modal] = useState(false);
+  const [blastModal, setBlastModal] = useState<{
+    open: boolean;
+    sequence: string;
+    seqType: 'dna' | 'protein';
+    program: 'blastn' | 'blastp' | 'blastx';
+    label: string;
+  }>({
+    open: false,
+    sequence: '',
+    seqType: 'dna',
+    program: 'blastn',
+    label: '',
+  });
   const [dragOverFolderKey, setDragOverFolderKey] = useState<string | null>(null);
   const [movingSeqId, setMovingSeqId] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
@@ -68,9 +89,9 @@ export default function SequenceStudio() {
   const [folderForm, setFolderForm] = useState({ name: '', color: '#14B8A6', description: '' });
   const FOLDER_COLORS = ['#14B8A6', '#0EA5E9', '#10B981', '#F59E0B', '#EC4899', '#8B5CF6', '#EF4444', '#64748B'];
 
-  // Unified Import Modal (Addgene URL + .gb/.gbk/.fasta Upload / Drag-and-Drop)
+  // Unified Import Modal (Addgene URL + Ensembl / Plants + .gb/.gbk/.fasta Upload / Drag-and-Drop)
   const [showImportModal, setShowImportModal] = useState(false);
-  const [importTab, setImportTab] = useState<'addgene' | 'file'>('addgene');
+  const [importTab, setImportTab] = useState<'addgene' | 'ensembl' | 'file'>('addgene');
   const [importTargetFolder, setImportTargetFolder] = useState('');
   const [addgeneInput, setAddgeneInput] = useState('');
   const [addgeneLoading, setAddgeneLoading] = useState(false);
@@ -148,6 +169,11 @@ export default function SequenceStudio() {
   const [editDescDraft, setEditDescDraft] = useState('');
   const [editFolderDraft, setEditFolderDraft] = useState('');
   const [saving, setSaving] = useState(false);
+  const [ensemblSeed, setEnsemblSeed] = useState<{
+    query: string;
+    species: string;
+    autoOpenHomologs: boolean;
+  } | null>(null);
 
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -275,20 +301,66 @@ export default function SequenceStudio() {
     refreshInventoryDbs();
   }, []);
 
-  // Reset transient selection when switching sequences
+  // Reset transient selection when switching sequences (unless applying a deep-link highlight)
+  const pendingDeepLinkSelRef = useRef<SelectionRange | null>(null);
   useEffect(() => {
-    setSelection(null);
+    if (pendingDeepLinkSelRef.current) {
+      setSelection(pendingDeepLinkSelRef.current);
+      pendingDeepLinkSelRef.current = null;
+    } else {
+      setSelection(null);
+    }
     setSeqSearchIdx(0);
   }, [activeId]);
+
+  // Support Ctrl+K Command Palette deep-links (?seqId=...&start=...&end=...)
+  useEffect(() => {
+    if (!sequences.length) return;
+    const params = new URLSearchParams(location.search);
+    const rawSeqId = params.get('seqId');
+    if (!rawSeqId) return;
+    const targetId = parseInt(rawSeqId, 10);
+    if (Number.isNaN(targetId)) return;
+    const found = sequences.find(s => s.id === targetId);
+    if (!found) return;
+    const startNum = parseInt(params.get('start') || '', 10);
+    const endNum = parseInt(params.get('end') || '', 10);
+    const nextSel =
+      !Number.isNaN(startNum) && startNum > 0
+        ? {
+            start: Math.min(startNum, found.sequence.length || startNum),
+            end: !Number.isNaN(endNum) && endNum > 0 ? Math.min(endNum, found.sequence.length || endNum) : startNum,
+          }
+        : null;
+    if (activeId === found.id) {
+      if (nextSel) setSelection(nextSel);
+    } else {
+      pendingDeepLinkSelRef.current = nextSel;
+      setActiveId(found.id);
+    }
+  }, [location.search, sequences]);
 
   // ─── Computed Bioinformatics Analysis for Active Sequence ─────────────────
   const isDna = activeSeq?.seq_type === 'dna';
   const isCircular = Boolean(isDna && activeSeq?.topology === 'circular');
 
+  const fullExonTranslation = useMemo(
+    () =>
+      activeSeq && isDna
+        ? extractFullExonTranslation(activeSeq.sequence, activeSeq.annotations, isCircular)
+        : null,
+    [activeSeq, isDna, isCircular]
+  );
+
+  const deferredSeqSearchQuery = useDeferredValue(seqSearchQuery);
+
+  const needsRestrictionSites =
+    showRestrictionSites || rightTab === 'enzymes' || rightTab === 'cloning';
+
   const restrictionSites = useMemo(() => {
-    if (!activeSeq || activeSeq.seq_type !== 'dna') return [];
+    if (!activeSeq || activeSeq.seq_type !== 'dna' || !needsRestrictionSites) return [];
     return findRestrictionSites(activeSeq.sequence, isCircular, customEnzymes);
-  }, [activeSeq?.sequence, activeSeq?.seq_type, isCircular, customEnzymes]);
+  }, [activeSeq?.sequence, activeSeq?.seq_type, isCircular, customEnzymes, needsRestrictionSites]);
 
   const combinedPrimers = useMemo(() => {
     if (!activeSeq || activeSeq.seq_type !== 'dna') return [];
@@ -300,19 +372,20 @@ export default function SequenceStudio() {
 
   const primerHits = useMemo(() => {
     if (!activeSeq || activeSeq.seq_type !== 'dna') return [];
+    if (!showPrimers && rightTab !== 'primers' && rightTab !== 'cloning') return [];
     return mapPrimersToDna(activeSeq.sequence, isCircular, combinedPrimers, 2);
-  }, [activeSeq?.sequence, activeSeq?.seq_type, isCircular, combinedPrimers]);
+  }, [activeSeq?.sequence, activeSeq?.seq_type, isCircular, combinedPrimers, showPrimers, rightTab]);
 
   const searchMatches = useMemo(() => {
-    if (!activeSeq || !seqSearchQuery.trim()) return [];
+    if (!activeSeq || !deferredSeqSearchQuery.trim()) return [];
     return searchInSequence(
       activeSeq.sequence,
-      seqSearchQuery,
+      deferredSeqSearchQuery,
       activeSeq.seq_type,
       isCircular,
       seqSearchTranslated
     );
-  }, [activeSeq?.sequence, activeSeq?.seq_type, isCircular, seqSearchQuery, seqSearchTranslated]);
+  }, [activeSeq?.sequence, activeSeq?.seq_type, isCircular, deferredSeqSearchQuery, seqSearchTranslated]);
 
   // ─── CRUD Helpers ─────────────────────────────────────────────────────────
   const persistActiveUpdate = useCallback(
@@ -995,18 +1068,43 @@ export default function SequenceStudio() {
             onClick={() => {
               setImportTargetFolder(activeFolderName);
               setAddgeneError(null);
+              setEnsemblSeed(null);
               setImportTab('addgene');
               setShowImportModal(true);
             }}
             className="px-2.5 py-1.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/35 border border-sky-400/40 text-xs text-sky-200 font-semibold flex items-center gap-1"
             title={
               isEn
-                ? 'Import from Addgene URL or upload .gb / .gbk / .fasta files'
-                : 'Addgene URL からインポート または .gb / .gbk / .fasta ファイルをアップロード'
+                ? 'Import from Addgene URL, Ensembl / Ensembl Plants, or upload .gb / .gbk / .fasta files'
+                : 'Addgene URL・Ensembl / Ensembl Plants から取得、または .gb / .gbk / .fasta ファイルをアップロード'
             }
           >
             <Upload className="w-3.5 h-3.5 text-sky-300" />
-            <span>{isEn ? 'Addgene / .gb・.fasta' : 'Addgene / .gb・.fasta読込'}</span>
+            <span>{isEn ? 'Addgene / Ensembl / File' : 'Addgene / Ensembl / 読込'}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setImportTargetFolder(activeSeq?.folder || activeFolderName || '');
+              setAddgeneError(null);
+              setImportTab('ensembl');
+              setEnsemblSeed({
+                query: activeSeq?.metadata?.ensembl_gene_id ? String(activeSeq.metadata.ensembl_gene_id) : '',
+                species: activeSeq?.metadata?.species ? String(activeSeq.metadata.species) : 'auto',
+                autoOpenHomologs: true,
+              });
+              setShowImportModal(true);
+            }}
+            className="px-2.5 py-1.5 rounded-lg bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-400/45 text-xs text-indigo-200 font-semibold flex items-center gap-1"
+            title={
+              isEn
+                ? 'Search & batch-add orthologs, paralogs, and polyploid homoeologs via Ensembl Compara'
+                : 'Ensembl Compara からオルソログ・パラログ・同祖遺伝子を検索して一括追加'
+            }
+          >
+            <GitBranch className="w-3.5 h-3.5 text-indigo-300" />
+            <span>{isEn ? 'Add Homologs' : 'ホモログ追加'}</span>
           </button>
           <input
             ref={importInputRef}
@@ -1024,6 +1122,58 @@ export default function SequenceStudio() {
 
           {activeSeq && (
             <>
+              <button
+                type="button"
+                onClick={() => {
+                  const sub = selection
+                    ? extractSubsequence(activeSeq.sequence, selection.start, selection.end, isCircular)
+                    : activeSeq.sequence;
+                  const lbl = selection
+                    ? `${activeSeq.name} (${selection.start}..${selection.end})`
+                    : activeSeq.name;
+                  setBlastModal({
+                    open: true,
+                    sequence: sub,
+                    seqType: activeSeq.seq_type,
+                    program: activeSeq.seq_type === 'protein' ? 'blastp' : 'blastn',
+                    label: lbl,
+                  });
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-sky-500/20 hover:bg-sky-500/35 border border-sky-400/45 text-xs text-sky-200 font-semibold flex items-center gap-1"
+                title={
+                  isEn
+                    ? 'Run NCBI BLAST (blastn / blastp / blastx) on selection or active sequence'
+                    : '選択範囲（未選択時は配列全体）を NCBI BLAST (blastn / 翻訳blastp / blastx) で検索'
+                }
+              >
+                <Search className="w-3.5 h-3.5 text-sky-300" />
+                <span>NCBI BLAST</span>
+              </button>
+
+              {isDna && fullExonTranslation && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    setBlastModal({
+                      open: true,
+                      sequence: fullExonTranslation.protein,
+                      seqType: 'protein',
+                      program: 'blastp',
+                      label: `${activeSeq.name} · ${fullExonTranslation.summary}`,
+                    })
+                  }
+                  className="px-2.5 py-1.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/35 border border-emerald-400/45 text-xs text-emerald-100 font-semibold flex items-center gap-1"
+                  title={
+                    isEn
+                      ? `Send concatenated Exon/CDS translation (${fullExonTranslation.summary}) directly to NCBI BLASTp`
+                      : `Exon/CDS の翻訳結果 (${fullExonTranslation.summary}) を連結してそのまま NCBI BLASTp へ送る`
+                  }
+                >
+                  <Search className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>{isEn ? 'Exon→BLASTp' : 'Exon翻訳→BLASTp'}</span>
+                </button>
+              )}
+
               {isDna && (
                 <button
                   type="button"
@@ -1084,15 +1234,32 @@ export default function SequenceStudio() {
                   type="button"
                   onClick={() => handleExportSequence('genbank')}
                   className="px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 flex items-center gap-1"
+                  title={isEn ? 'Download GenBank (.gb)' : 'GenBank (.gb) 形式でダウンロード'}
                 >
                   <Download className="w-3.5 h-3.5 text-teal-400" />
                   <span>.gb</span>
+                </button>
+              )}
+              {(isDna || Boolean(activeSeq.metadata?.ensembl_gene_id)) && (
+                <button
+                  type="button"
+                  onClick={() => setShowGff3Modal(true)}
+                  className="px-2 py-1.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 border border-amber-400/35 text-xs text-amber-200 font-semibold flex items-center gap-1"
+                  title={
+                    isEn
+                      ? 'Create & save GFF3 gene annotation file (Genomic / Ensembl / Local coordinates)'
+                      : 'GFF3 アノテーションファイルを作成・保存（ゲノム座標 / Ensembl公式 / ローカル座標対応）'
+                  }
+                >
+                  <Download className="w-3.5 h-3.5 text-amber-400" />
+                  <span>.gff3</span>
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => handleExportSequence('fasta')}
                 className="px-2 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs text-gray-200 flex items-center gap-1"
+                title={isEn ? 'Download FASTA (.fasta)' : 'FASTA (.fasta) 形式でダウンロード'}
               >
                 <Download className="w-3.5 h-3.5 text-sky-400" />
                 <span>.fasta</span>
@@ -1868,6 +2035,15 @@ export default function SequenceStudio() {
                           metadata: {},
                         });
                       }}
+                      onRunBlast={payload =>
+                        setBlastModal({
+                          open: true,
+                          sequence: payload.sequence,
+                          seqType: payload.seqType,
+                          program: payload.program,
+                          label: `${activeSeq.name} ${payload.label}`,
+                        })
+                      }
                       onCopyText={(text, label) => {
                         navigator.clipboard?.writeText(text);
                         addToast(
@@ -1909,6 +2085,15 @@ export default function SequenceStudio() {
               onUpdatePrimers={primers => persistActiveUpdate({ primers })}
               onCreateNewSequence={handleCreateSequence}
               onSelectRange={range => setSelection(range)}
+              onRunBlast={payload =>
+                setBlastModal({
+                  open: true,
+                  sequence: payload.sequence,
+                  seqType: payload.seqType,
+                  program: payload.program,
+                  label: `${activeSeq.name} · ${payload.label}`,
+                })
+              }
               onNotify={(type, msg) => addToast(type, msg)}
               pendingAnnotationOpen={pendingAnnotationOpen}
               pendingPrimerRequest={pendingPrimerRequest}
@@ -2213,10 +2398,13 @@ export default function SequenceStudio() {
       {showImportModal && (
         <div
           className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4"
-          onClick={() => setShowImportModal(false)}
+          onClick={() => {
+            setShowImportModal(false);
+            setEnsemblSeed(null);
+          }}
         >
           <div
-            className="w-full max-w-xl bg-[#161d2b] border border-white/15 rounded-2xl shadow-2xl overflow-hidden text-gray-100"
+            className={`w-full ${importTab === 'ensembl' ? 'max-w-2xl' : 'max-w-xl'} bg-[#161d2b] border border-white/15 rounded-2xl shadow-2xl overflow-hidden text-gray-100`}
             onClick={e => e.stopPropagation()}
           >
             <div className="px-5 py-3.5 border-b border-white/10 flex items-center justify-between">
@@ -2226,7 +2414,10 @@ export default function SequenceStudio() {
               </h3>
               <button
                 type="button"
-                onClick={() => setShowImportModal(false)}
+                onClick={() => {
+                  setShowImportModal(false);
+                  setEnsemblSeed(null);
+                }}
                 className="p-1 rounded hover:bg-white/10 text-gray-400"
               >
                 <X className="w-4 h-4" />
@@ -2234,34 +2425,46 @@ export default function SequenceStudio() {
             </div>
 
             {/* Tabs */}
-            <div className="grid grid-cols-2 p-2 gap-1.5 bg-black/25 border-b border-white/10 text-xs">
+            <div className="grid grid-cols-3 p-2 gap-1.5 bg-black/25 border-b border-white/10 text-xs">
               <button
                 type="button"
                 onClick={() => setImportTab('addgene')}
-                className={`py-2 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                className={`py-2 px-1.5 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                   importTab === 'addgene'
                     ? 'bg-sky-600 text-white'
                     : 'bg-white/5 text-gray-400 hover:text-white'
                 }`}
               >
-                <Globe className="w-3.5 h-3.5" />
-                <span>{isEn ? 'Fetch from Addgene URL / ID' : 'Addgene URL / ID から取得'}</span>
+                <Globe className="w-3.5 h-3.5 flex-shrink-0" />
+                <span className="truncate">{isEn ? 'Addgene URL / ID' : 'Addgene URL / ID'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setImportTab('ensembl')}
+                className={`py-2 px-1.5 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                  importTab === 'ensembl'
+                    ? 'bg-emerald-600 text-white'
+                    : 'bg-white/5 text-gray-400 hover:text-white'
+                }`}
+              >
+                <Database className="w-3.5 h-3.5 flex-shrink-0" />
+                <span className="truncate">{isEn ? 'Ensembl / Plants' : 'Ensembl / 植物DB'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setImportTab('file')}
-                className={`py-2 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                className={`py-2 px-1.5 rounded-lg font-semibold flex items-center justify-center gap-1.5 transition-colors ${
                   importTab === 'file'
                     ? 'bg-teal-600 text-white'
                     : 'bg-white/5 text-gray-400 hover:text-white'
                 }`}
               >
-                <FileUp className="w-3.5 h-3.5" />
-                <span>{isEn ? 'Upload .gb / .gbk / .fasta' : '.gb / .gbk / .fasta アップロード'}</span>
+                <FileUp className="w-3.5 h-3.5 flex-shrink-0" />
+                <span className="truncate">{isEn ? '.gb / .fasta File' : '.gb / .fasta読込'}</span>
               </button>
             </div>
 
-            <div className="p-5 space-y-4 text-xs">
+            <div className="p-5 space-y-4 text-xs max-h-[75vh] overflow-y-auto custom-scrollbar">
               {/* Target Project Folder Selector (shared) */}
               <div>
                 <label className="text-gray-400 block mb-1">
@@ -2286,7 +2489,22 @@ export default function SequenceStudio() {
                 </datalist>
               </div>
 
-              {importTab === 'addgene' ? (
+              {importTab === 'ensembl' ? (
+                <EnsemblImportPanel
+                  targetFolder={importTargetFolder.trim()}
+                  initialQuery={ensemblSeed?.query}
+                  initialSpecies={ensemblSeed?.species}
+                  autoOpenHomologs={ensemblSeed?.autoOpenHomologs}
+                  onImportSequence={async (payload, options) => {
+                    await handleCreateSequence(payload);
+                    if (!options?.keepOpen) {
+                      setShowImportModal(false);
+                      setEnsemblSeed(null);
+                    }
+                  }}
+                  onNotify={(type, msg) => addToast(type, msg)}
+                />
+              ) : importTab === 'addgene' ? (
                 <div className="space-y-3">
                   <div>
                     <label className="text-gray-400 block mb-1">
@@ -2659,6 +2877,25 @@ export default function SequenceStudio() {
           </div>
         </div>
       )}
+
+      {/* ─── MODAL: NCBI BLAST (blastn / blastp / blastx) ─────────────────── */}
+      <NcbiBlastModal
+        isOpen={blastModal.open}
+        onClose={() => setBlastModal(prev => ({ ...prev, open: false }))}
+        initialSequence={blastModal.sequence}
+        initialSeqType={blastModal.seqType}
+        initialProgram={blastModal.program}
+        initialLabel={blastModal.label}
+        onNotify={(type, msg) => addToast(type, msg)}
+      />
+
+      {/* ─── MODAL: GFF3 Annotation Export ────────────────────────────────── */}
+      <Gff3ExportModal
+        open={showGff3Modal}
+        onClose={() => setShowGff3Modal(false)}
+        sequence={activeSeq}
+        onNotify={(type, msg) => addToast(type, msg)}
+      />
     </div>
   );
 }

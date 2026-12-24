@@ -3,6 +3,26 @@ import db from '../db/database.js';
 
 const router = Router();
 
+// Safely ensure box_config_json column exists on custom_databases
+try {
+  const tableCols = db.prepare('PRAGMA table_info(custom_databases)').all() as Array<{ name?: string }>;
+  if (tableCols.length > 0 && !tableCols.some(c => c.name === 'box_config_json')) {
+    db.exec("ALTER TABLE custom_databases ADD COLUMN box_config_json TEXT DEFAULT '{}'");
+  }
+} catch (err) {
+  console.error('Failed to ensure box_config_json column on custom_databases:', err);
+}
+
+function parseBoxConfigJson(raw: unknown): Record<string, any> {
+  if (!raw || typeof raw !== 'string') return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 // ─── Default Templates ───
 export const PRESET_TEMPLATES = [
   {
@@ -83,6 +103,7 @@ router.get('/', (req, res) => {
       ...d,
       columns: JSON.parse(d.columns_json || '[]'),
       filter_presets: JSON.parse(d.filter_presets_json || '[]'),
+      box_config: parseBoxConfigJson(d.box_config_json),
     }));
 
     res.json(formatted);
@@ -92,10 +113,38 @@ router.get('/', (req, res) => {
   }
 });
 
+// GET /api/custom-databases/:id - Get a single database definition
+router.get('/:id', (req, res) => {
+  const userId = req.userId;
+  const { id } = req.params;
+  try {
+    const d = db.prepare(`
+      SELECT cd.*, 
+        (SELECT COUNT(*) FROM custom_database_items cdi WHERE cdi.database_id = cd.id) as item_count
+      FROM custom_databases cd
+      WHERE cd.id = ? AND cd.user_id = ?
+    `).get(id, userId) as any;
+
+    if (!d) {
+      return res.status(404).json({ error: '指定されたデータベースが見つかりません' });
+    }
+
+    res.json({
+      ...d,
+      columns: JSON.parse(d.columns_json || '[]'),
+      filter_presets: JSON.parse(d.filter_presets_json || '[]'),
+      box_config: parseBoxConfigJson(d.box_config_json),
+    });
+  } catch (error: any) {
+    console.error('Failed to fetch custom database:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // POST /api/custom-databases - Create a new database
 router.post('/', (req, res) => {
   const userId = req.userId;
-  const { name, description = '', category = 'general', columns = [] } = req.body;
+  const { name, description = '', category = 'general', columns = [], box_config } = req.body;
 
   if (!name || typeof name !== 'string') {
     return res.status(400).json({ error: 'データベース名を入力してください' });
@@ -103,10 +152,13 @@ router.post('/', (req, res) => {
 
   try {
     const columnsJson = JSON.stringify(columns);
+    const boxConfigJson = JSON.stringify(
+      box_config && typeof box_config === 'object' && !Array.isArray(box_config) ? box_config : {}
+    );
     const result = db.prepare(`
-      INSERT INTO custom_databases (user_id, name, description, category, columns_json)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(userId, name.trim(), description.trim(), category, columnsJson);
+      INSERT INTO custom_databases (user_id, name, description, category, columns_json, box_config_json)
+      VALUES (?, ?, ?, ?, ?, ?)
+    `).run(userId, name.trim(), description.trim(), category, columnsJson, boxConfigJson);
 
     const created = db.prepare(`
       SELECT * FROM custom_databases WHERE id = ?
@@ -116,6 +168,7 @@ router.post('/', (req, res) => {
       ...created,
       columns: JSON.parse(created.columns_json || '[]'),
       filter_presets: JSON.parse(created.filter_presets_json || '[]'),
+      box_config: parseBoxConfigJson(created.box_config_json),
       item_count: 0
     });
   } catch (error: any) {
@@ -128,7 +181,7 @@ router.post('/', (req, res) => {
 router.put('/:id', (req, res) => {
   const userId = req.userId;
   const { id } = req.params;
-  const { name, description, category, columns, filter_presets } = req.body;
+  const { name, description, category, columns, filter_presets, box_config } = req.body;
 
   try {
     const existing = db.prepare(`
@@ -162,6 +215,14 @@ router.put('/:id', (req, res) => {
       updates.push('filter_presets_json = ?');
       params.push(JSON.stringify(filter_presets));
     }
+    if (box_config !== undefined) {
+      updates.push('box_config_json = ?');
+      params.push(
+        JSON.stringify(
+          box_config && typeof box_config === 'object' && !Array.isArray(box_config) ? box_config : {}
+        )
+      );
+    }
 
     params.push(id, userId);
     db.prepare(`
@@ -179,6 +240,7 @@ router.put('/:id', (req, res) => {
       ...updated,
       columns: JSON.parse(updated.columns_json || '[]'),
       filter_presets: JSON.parse(updated.filter_presets_json || '[]'),
+      box_config: parseBoxConfigJson(updated.box_config_json),
     });
   } catch (error: any) {
     console.error('Failed to update custom database:', error);
@@ -329,7 +391,7 @@ router.put('/:id/items/:itemId', (req, res) => {
 router.put('/:id/bulk-sync', (req, res) => {
   const userId = req.userId;
   const { id } = req.params;
-  const { name, description, columns, items, filter_presets } = req.body;
+  const { name, description, columns, items, filter_presets, box_config } = req.body;
 
   try {
     const dbRow = db.prepare(`
@@ -358,6 +420,14 @@ router.put('/:id/bulk-sync', (req, res) => {
       if (Array.isArray(filter_presets)) {
         updates.push('filter_presets_json = ?');
         params.push(JSON.stringify(filter_presets));
+      }
+      if (box_config !== undefined) {
+        updates.push('box_config_json = ?');
+        params.push(
+          JSON.stringify(
+            box_config && typeof box_config === 'object' && !Array.isArray(box_config) ? box_config : {}
+          )
+        );
       }
       params.push(id, userId);
       db.prepare(`UPDATE custom_databases SET ${updates.join(', ')} WHERE id = ? AND user_id = ?`).run(...params);
@@ -424,6 +494,7 @@ router.put('/:id/bulk-sync', (req, res) => {
         ...updatedDb,
         columns: JSON.parse(updatedDb.columns_json || '[]'),
         filter_presets: JSON.parse(updatedDb.filter_presets_json || '[]'),
+        box_config: parseBoxConfigJson(updatedDb.box_config_json),
       },
       items: savedRows.map(r => ({
         id: r.id,

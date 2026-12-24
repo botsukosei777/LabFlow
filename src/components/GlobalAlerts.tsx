@@ -12,6 +12,7 @@ export default function GlobalAlerts() {
 
   const fetchAlerts = async () => {
     try {
+      if (typeof document !== 'undefined' && document.hidden) return;
       const token = localStorage.getItem('labflow-auth-token');
       if (!token) return;
 

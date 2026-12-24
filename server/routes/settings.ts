@@ -3,14 +3,6 @@ import db from '../db/database.js';
 
 const router = Router();
 
-// SMTP Presets
-const SMTP_PRESETS: Record<string, { host: string; port: string; secure: string }> = {
-  gmail: { host: 'smtp.gmail.com', port: '587', secure: 'false' },
-  outlook: { host: 'smtp-mail.outlook.com', port: '587', secure: 'false' },
-  university: { host: '', port: '587', secure: 'false' },
-  custom: { host: '', port: '587', secure: 'false' },
-};
-
 // GET all settings
 router.get('/', (req, res) => {
   const rows = db.prepare('SELECT * FROM settings WHERE user_id = ?').all(req.userId) as any[];
@@ -32,16 +24,6 @@ router.put('/', (req, res) => {
   const update = db.transaction((data: Record<string, string>, userId: number) => {
     for (const [key, value] of Object.entries(data)) {
       upsert.run(key, userId, String(value));
-    }
-    
-    // Apply SMTP preset if changed
-    if (data.smtp_preset && SMTP_PRESETS[data.smtp_preset]) {
-      const preset = SMTP_PRESETS[data.smtp_preset];
-      if (data.smtp_preset !== 'custom' && data.smtp_preset !== 'university') {
-        upsert.run('smtp_host', userId, preset.host);
-        upsert.run('smtp_port', userId, preset.port);
-        upsert.run('smtp_secure', userId, preset.secure);
-      }
     }
   });
   

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Outlet } from 'react-router-dom';
 import Sidebar from './Sidebar';
+import GlobalCommandPalette from '../shared/GlobalCommandPalette';
 
 export default function Layout() {
   const [collapsed, setCollapsed] = useState(false);
@@ -13,6 +14,7 @@ export default function Layout() {
           <Outlet />
         </div>
       </main>
+      <GlobalCommandPalette />
     </div>
   );
 }

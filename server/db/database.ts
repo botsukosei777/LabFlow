@@ -417,6 +417,21 @@ function initDb() {
     );
     CREATE INDEX IF NOT EXISTS idx_bio_sequences_user ON bio_sequences(user_id);
     CREATE INDEX IF NOT EXISTS idx_bio_sequence_folders_user ON bio_sequence_folders(user_id);
+
+    CREATE TABLE IF NOT EXISTS genome_sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        description TEXT DEFAULT '',
+        reference_json TEXT DEFAULT '{}',
+        tracks_json TEXT DEFAULT '[]',
+        locus TEXT DEFAULT '',
+        bookmarks_json TEXT DEFAULT '[]',
+        created_at TEXT DEFAULT (datetime('now', 'localtime')),
+        updated_at TEXT DEFAULT (datetime('now', 'localtime')),
+        FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_genome_sessions_user ON genome_sessions(user_id);
   `);
 
   // Ensure default admin user exists

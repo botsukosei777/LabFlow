@@ -20,10 +20,32 @@ class ApiClient {
       ...options,
     });
 
+    const parseJsonSafely = async (res: Response): Promise<any> => {
+      const text = await res.text();
+      if (!text) return undefined;
+      try {
+        return JSON.parse(text);
+      } catch {
+        const trimmed = text.trim().toLowerCase();
+        if (trimmed.startsWith('<!doctype') || trimmed.startsWith('<html')) {
+          throw new Error(
+            'API が JSON ではなく HTML を返しました。バックエンドサーバー（ポート 3001）が古いバージョンで起動中の可能性があります。LabFlow サーバーを再起動してください。 / API returned HTML instead of JSON. Please restart the LabFlow backend server (port 3001).'
+          );
+        }
+        throw new Error(`Invalid JSON response (HTTP ${res.status})`);
+      }
+    };
+
     if (!response.ok) {
       // If unauthorized and we're not on the login/register page, clear token and redirect (optional, better handled by AuthContext)
-      const error = await response.json().catch(() => ({ message: 'Request failed' }));
-      throw new Error(error.message || `HTTP ${response.status}`);
+      let errMsg = `HTTP ${response.status}`;
+      try {
+        const error = await parseJsonSafely(response);
+        if (error?.message) errMsg = error.message;
+      } catch (parseErr: any) {
+        if (parseErr?.message) errMsg = parseErr.message;
+      }
+      throw new Error(errMsg);
     }
 
     // Handle 204 No Content
@@ -31,7 +53,7 @@ class ApiClient {
       return undefined as T;
     }
 
-    return response.json();
+    return (await parseJsonSafely(response)) as T;
   }
 
   get<T>(url: string): Promise<T> {

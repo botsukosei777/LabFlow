@@ -8,7 +8,6 @@ import fs from 'fs';
 import { exec } from 'child_process';
 import db from './db/database.js';
 import { backupDatabase } from './db/database.js';
-import { startScheduler } from './services/scheduler.js';
 import experimentRoutes from './routes/experiments.js';
 import scheduleRoutes from './routes/schedule.js';
 import analysisRoutes from './routes/analysis.js';
@@ -25,7 +24,9 @@ import customDatabaseRoutes from './routes/customDatabases.js';
 import documentRoutes from './routes/documents.js';
 import manuscriptRoutes from './routes/manuscripts.js';
 import sequenceRoutes from './routes/sequences.js';
+import genomeBrowserRoutes from './routes/genomeBrowser.js';
 import aiRoutes from './routes/ai.js';
+import searchRoutes from './routes/search.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -76,7 +77,9 @@ app.use('/api/custom-databases', requireAuth, customDatabaseRoutes);
 app.use('/api/documents', requireAuth, documentRoutes);
 app.use('/api/manuscripts', requireAuth, manuscriptRoutes);
 app.use('/api/sequences', requireAuth, sequenceRoutes);
+app.use('/api/genome-browser', requireAuth, genomeBrowserRoutes);
 app.use('/api/ai', requireAuth, aiRoutes);
+app.use('/api/search', requireAuth, searchRoutes);
 
 // Backup endpoint
 app.get('/api/backup', requireAuth, async (req, res) => {
@@ -126,6 +129,13 @@ app.post('/api/restore', requireAuth, upload.single('backupFile'), async (req, r
   }
 });
 
+// Return JSON 404 for unmatched API routes instead of falling through to SPA index.html
+app.use('/api', (req, res) => {
+  res.status(404).json({
+    message: `API endpoint not found: ${req.method} ${req.originalUrl}`,
+  });
+});
+
 // Serve static files in production (use process.cwd() for portability)
 const distPath = path.join(process.cwd(), 'dist');
 if (fs.existsSync(distPath)) {
@@ -154,7 +164,4 @@ app.listen(PORT, () => {
     });
   }
 });
-
-// Start scheduled tasks
-startScheduler();
 

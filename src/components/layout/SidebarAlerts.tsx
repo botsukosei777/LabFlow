@@ -14,9 +14,11 @@ export default function SidebarAlerts({ collapsed }: SidebarAlertsProps) {
   const [minimized, setMinimized] = useState(false);
   const [popoverOpen, setPopoverOpen] = useState(false);
   const popoverRef = useRef<HTMLDivElement>(null);
+  const lastSignatureRef = useRef<string>('');
 
   const fetchAlerts = async () => {
     try {
+      if (typeof document !== 'undefined' && document.hidden) return;
       const token = localStorage.getItem('labflow-auth-token');
       if (!token) return;
 
@@ -27,9 +29,16 @@ export default function SidebarAlerts({ collapsed }: SidebarAlertsProps) {
           api.get<any[]>('/schedule/preparations/alerts').catch(() => []),
           api.get<any[]>('/mini_memos').catch(() => [])
         ]);
-        setAlerts(Array.isArray(alertsData) ? alertsData : []);
-        setMiniMemos(Array.isArray(memosData) ? memosData : []);
-      } else {
+        const nextAlerts = Array.isArray(alertsData) ? alertsData : [];
+        const nextMemos = Array.isArray(memosData) ? memosData : [];
+        const sig = JSON.stringify([nextAlerts, nextMemos]);
+        if (sig !== lastSignatureRef.current) {
+          lastSignatureRef.current = sig;
+          setAlerts(nextAlerts);
+          setMiniMemos(nextMemos);
+        }
+      } else if (lastSignatureRef.current !== '[[],[]]') {
+        lastSignatureRef.current = '[[],[]]';
         setAlerts([]);
         setMiniMemos([]);
       }
@@ -146,7 +155,7 @@ export default function SidebarAlerts({ collapsed }: SidebarAlertsProps) {
           title={`${getTitle()} (${totalCount})`}
           aria-label="In-advance messages alert"
         >
-          <AlertTriangle size={20} className="animate-pulse" style={{ color: '#ef4444' }} />
+          <AlertTriangle size={20} style={{ color: '#ef4444' }} />
           <span className="sidebar-alert-collapsed-badge">{totalCount}</span>
         </button>
 
@@ -173,7 +182,7 @@ export default function SidebarAlerts({ collapsed }: SidebarAlertsProps) {
     <div className="sidebar-alerts">
       <div className="sidebar-alerts-header" onClick={() => setMinimized(!minimized)}>
         <div className="sidebar-alerts-title">
-          <AlertTriangle size={15} className="animate-pulse" style={{ color: '#ef4444' }} />
+          <AlertTriangle size={15} style={{ color: '#ef4444' }} />
           <span>{getTitle()}</span>
           <span className="sidebar-alerts-badge">{totalCount}</span>
         </div>

@@ -15,6 +15,7 @@ import {
   PageNumber,
   LineNumberRestartFormat,
   UnderlineType,
+  Math as DocxMath,
 } from 'docx';
 import { diffWordsWithSpace } from 'diff';
 import type { LiteratureItem } from '../../types';
@@ -28,6 +29,7 @@ import {
   resolveManuscriptHtmlForOutput,
   extractResolvedPlainText,
 } from './manuscriptUtils';
+import { buildWordDisplayEquation, latexToDocxMath } from './latexToOmml';
 
 export interface ManuscriptExportOptions {
   title: string;
@@ -248,8 +250,8 @@ export async function generateManuscriptDocxBlob(options: ManuscriptExportOption
     );
   }
 
-  const collectInlineRuns = (node: Node, fmt: InlineFormatState = {}): TextRun[] => {
-    const runs: TextRun[] = [];
+  const collectInlineRuns = (node: Node, fmt: InlineFormatState = {}): Array<TextRun | DocxMath> => {
+    const runs: Array<TextRun | DocxMath> = [];
     if (node.nodeType === Node.TEXT_NODE) {
       const text = node.textContent || '';
       if (text) {
@@ -301,19 +303,29 @@ export async function generateManuscriptDocxBlob(options: ManuscriptExportOption
       return runs;
     }
 
-    // Cross-reference node
+    // Cross-reference node (supports both Figures/Tables and Equations)
     if (tag === 'SPAN' && el.getAttribute('data-type') === 'cross-ref') {
       const targetId = el.getAttribute('data-target-fig-id') || '';
       const fig = analysis.figureMap.get(targetId);
+      const eq = analysis.equationMap.get(targetId);
       runs.push(
         new TextRun({
-          text: fig ? fig.shortLabel : '[Ref?]',
+          text: fig ? fig.shortLabel : eq ? eq.shortLabel : '[Ref?]',
           bold: fmt.bold,
           italics: fmt.italic,
           font: fontFamily,
           size: halfPtSize,
         })
       );
+      return runs;
+    }
+
+    // Inline Word-editable OMML equation node
+    if (tag === 'SPAN' && el.getAttribute('data-type') === 'math-inline') {
+      const latex = el.getAttribute('data-latex') || el.textContent || '';
+      if (latex.trim()) {
+        runs.push(latexToDocxMath(latex));
+      }
       return runs;
     }
 
@@ -345,6 +357,23 @@ export async function generateManuscriptDocxBlob(options: ManuscriptExportOption
 
   const processBlockElement = async (el: HTMLElement) => {
     const tag = el.tagName.toUpperCase();
+
+    // Display Word-editable OMML equation block
+    if (tag === 'DIV' && el.getAttribute('data-type') === 'math-block') {
+      const eqId = el.getAttribute('data-eq-id') || '';
+      const latex = el.getAttribute('data-latex') || el.textContent || '';
+      const eq = analysis.equationMap.get(eqId);
+      const eqNumber = eq?.numbered && eq.number > 0 ? eq.number : null;
+      children.push(
+        buildWordDisplayEquation({
+          latex,
+          eqNumber,
+          fontFamily,
+          halfPtSize,
+        })
+      );
+      return;
+    }
 
     if (/^H[1-4]$/.test(tag)) {
       const lvl = parseInt(tag[1]!, 10);
@@ -999,11 +1028,24 @@ export async function exportLightweightPdf(
       ? 'Arial, "Hiragino Kaku Gothic ProN", "Yu Gothic", sans-serif'
       : 'Calibri, "Segoe UI", "Yu Gothic", sans-serif';
 
+  // Collect KaTeX stylesheet links/styles from current document so PDF equations render identically offline
+  const katexStyleTags = Array.from(document.querySelectorAll('link[rel="stylesheet"], style'))
+    .filter(node => {
+      if (node.tagName === 'LINK') {
+        const href = (node as HTMLLinkElement).href || '';
+        return href.includes('katex') || href.includes('/assets/');
+      }
+      return (node.textContent || '').includes('.katex');
+    })
+    .map(node => node.outerHTML)
+    .join('\n');
+
   const printDocumentHtml = `<!DOCTYPE html>
 <html lang="ja">
 <head>
   <meta charset="UTF-8" />
   <title>${escapeHtml(title || 'Manuscript')}</title>
+  ${katexStyleTags}
   <style>
     @page {
       size: A4 portrait;
@@ -1114,6 +1156,28 @@ export async function exportLightweightPdf(
     figure.ms-print-figure {
       margin: 14px auto;
       page-break-inside: avoid;
+    }
+    .ms-print-equation {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      margin: 12px 0;
+      page-break-inside: avoid;
+    }
+    .ms-print-equation-body {
+      flex: 1;
+      text-align: center;
+      overflow: hidden;
+    }
+    .ms-print-equation-num {
+      min-width: 36px;
+      text-align: right;
+      font-size: ${fontSizePt}pt;
+      color: #111827;
+    }
+    .ms-print-math-inline {
+      display: inline;
     }
     .ms-references {
       margin-top: 24px;

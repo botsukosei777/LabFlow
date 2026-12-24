@@ -1,6 +1,6 @@
-import React, { useMemo, useState, useRef, useEffect } from 'react';
+import React, { useMemo, useState, useRef, useEffect, useCallback } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Copy, BookmarkPlus, ArrowRight, ArrowLeft, Dna, Sparkles, Plus, Replace, Trash2, Check, X, Languages } from 'lucide-react';
+import { Copy, BookmarkPlus, ArrowRight, ArrowLeft, Dna, Sparkles, Plus, Replace, Trash2, Check, X, Languages, Search } from 'lucide-react';
 import type {
   PrimerBindingHit,
   RestrictionSiteHit,
@@ -48,6 +48,12 @@ interface SequenceGridViewProps {
   onCreatePrimerFromSelection: (strand: 1 | -1) => void;
   onEditSelection: (operation: SequenceEditOperation, inputText?: string) => void;
   onTranslateSelectionToProtein?: (dnaSubseq: string) => void;
+  onRunBlast?: (payload: {
+    sequence: string;
+    seqType: 'dna' | 'protein';
+    program: 'blastn' | 'blastp' | 'blastx';
+    label: string;
+  }) => void;
   onCopyText: (text: string, label: string) => void;
 }
 
@@ -129,7 +135,8 @@ function computeRowTranslationCodons(
   strand: 1 | -1,
   frame: 1 | 2 | 3,
   rowStart: number,
-  rowEnd: number
+  rowEnd: number,
+  aaOffset = 0
 ): RowCodonCell[] {
   const s = Math.max(1, Math.min(annStartRaw, annEndRaw));
   const e = Math.min(sequence.length, Math.max(annStartRaw, annEndRaw));
@@ -152,7 +159,7 @@ function computeRowTranslationCodons(
       const aa = CODON_TABLE[codon] || 'X';
       const midPos = cStart + 1;
       cells.push({
-        codonIndex: k + 1,
+        codonIndex: aaOffset + k + 1,
         codon,
         aa,
         codonStart: cStart,
@@ -179,7 +186,7 @@ function computeRowTranslationCodons(
       const aa = CODON_TABLE[codon] || 'X';
       const midPos = cStart + 1;
       cells.push({
-        codonIndex: k + 1,
+        codonIndex: aaOffset + k + 1,
         codon,
         aa,
         codonStart: cStart,
@@ -194,7 +201,7 @@ function computeRowTranslationCodons(
   return cells;
 }
 
-export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
+const SequenceGridViewInner: React.FC<SequenceGridViewProps> = ({
   sequence,
   seqType,
   topology,
@@ -213,13 +220,15 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
   onCreatePrimerFromSelection,
   onEditSelection,
   onTranslateSelectionToProtein,
+  onRunBlast,
   onCopyText,
 }) => {
   const { i18n } = useTranslation();
   const isEn = i18n.language?.startsWith('en');
   const isCircular = seqType === 'dna' && topology === 'circular';
   const [dragAnchor, setDragAnchor] = useState<number | null>(null);
-  const [visibleRowLimit, setVisibleRowLimit] = useState(120); // 7,200 bp initially, expandable
+  const [dragSelection, setDragSelection] = useState<SelectionRange | null>(null);
+  const dragSelectionRef = useRef<SelectionRange | null>(null);
   const [inlineEditMode, setInlineEditMode] = useState<'insert_before' | 'insert_after' | 'replace' | null>(null);
   const [inlineEditInput, setInlineEditInput] = useState('');
   const [showTransAnnBar, setShowTransAnnBar] = useState(false);
@@ -227,7 +236,15 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
   const [transAnnFrames, setTransAnnFrames] = useState<Array<1 | 2 | 3>>([1, 2, 3]);
   const [transAnnName, setTransAnnName] = useState('');
   const [hoveredSiteKey, setHoveredSiteKey] = useState<string | null>(null);
-  const rowRefs = useRef<Map<number, HTMLDivElement>>(new Map());
+
+  // Virtual scroll state
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(520);
+  const rafScrollRef = useRef<number | null>(null);
+
+  // Effective selection uses local dragSelection while dragging so parent tree doesn't re-render per base
+  const activeSelection = dragSelection || selection;
 
   const cleanedInlinePreview = useMemo(() => {
     if (!inlineEditInput) return '';
@@ -245,43 +262,259 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
 
   const totalRows = Math.ceil(sequence.length / CHARS_PER_ROW);
 
-  // Auto-expand and scroll when selection jumps to a row beyond current render limit
+  // Track viewport height for virtual windowing
   useEffect(() => {
-    if (!selection) return;
-    const targetRow = Math.floor((selection.start - 1) / CHARS_PER_ROW);
-    if (targetRow >= visibleRowLimit) {
-      setVisibleRowLimit(targetRow + 40);
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const updateHeight = () => {
+      if (el.clientHeight > 0) setViewportHeight(el.clientHeight);
+    };
+    updateHeight();
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(updateHeight);
+      ro.observe(el);
+      return () => ro.disconnect();
     }
-    setTimeout(() => {
-      const el = rowRefs.current.get(targetRow);
-      if (el) {
-        el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-      }
-    }, 30);
-  }, [selection?.start, selection?.end]);
+    window.addEventListener('resize', updateHeight);
+    return () => window.removeEventListener('resize', updateHeight);
+  }, []);
 
-  // Global mouseup to end drag selection
+  const handleScroll = useCallback(() => {
+    if (rafScrollRef.current !== null) return;
+    rafScrollRef.current = requestAnimationFrame(() => {
+      rafScrollRef.current = null;
+      const el = scrollContainerRef.current;
+      if (el) setScrollTop(el.scrollTop);
+    });
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (rafScrollRef.current !== null) cancelAnimationFrame(rafScrollRef.current);
+    };
+  }, []);
+
+  // Global mouseup commits drag selection once to parent (avoids 60fps whole-app re-renders while dragging)
   useEffect(() => {
     if (dragAnchor === null) return;
-    const onUp = () => setDragAnchor(null);
+    const onUp = () => {
+      const finalSel = dragSelectionRef.current;
+      setDragAnchor(null);
+      setDragSelection(null);
+      dragSelectionRef.current = null;
+      if (finalSel) {
+        onSelectRange(finalSel);
+      }
+    };
     window.addEventListener('mouseup', onUp);
     return () => window.removeEventListener('mouseup', onUp);
-  }, [dragAnchor]);
+  }, [dragAnchor, onSelectRange]);
 
   const filteredSites = useMemo(() => {
     if (!showRestrictionSites || seqType !== 'dna') return [];
     return uniqueCuttersOnly ? restrictionSites.filter(s => s.cutCount === 1) : restrictionSites;
   }, [restrictionSites, showRestrictionSites, uniqueCuttersOnly, seqType]);
 
+  // Precompute full complement once instead of per row on every render
+  const fullComplement = useMemo(() => {
+    if (seqType !== 'dna' || !showComplement) return '';
+    return complementDna(sequence);
+  }, [sequence, seqType, showComplement]);
+
+  // Pre-bucket sites, overlay sites, annotations, and primers by row in O(N) for O(1) lookup per visible row
+  const rowSitesMap = useMemo(() => {
+    const map = new Map<number, RestrictionSiteHit[]>();
+    for (const s of filteredSites) {
+      const r = Math.floor((s.position - 1) / CHARS_PER_ROW);
+      let arr = map.get(r);
+      if (!arr) {
+        arr = [];
+        map.set(r, arr);
+      }
+      arr.push(s);
+    }
+    return map;
+  }, [filteredSites]);
+
+  const rowOverlaySitesMap = useMemo(() => {
+    const map = new Map<number, RestrictionSiteHit[]>();
+    if (seqType !== 'dna' || filteredSites.length === 0 || sequence.length === 0) return map;
+    const seqLen = sequence.length;
+    const addToRow = (r: number, hit: RestrictionSiteHit) => {
+      if (r < 0 || r >= totalRows) return;
+      let arr = map.get(r);
+      if (!arr) {
+        arr = [];
+        map.set(r, arr);
+      }
+      if (arr[arr.length - 1] !== hit) arr.push(hit);
+    };
+    for (const hit of filteredSites) {
+      const touched = new Set<number>();
+      const spans = getRecognitionSpans(hit, seqLen, isCircular);
+      for (const sp of spans) {
+        const r0 = Math.floor((sp.start - 1) / CHARS_PER_ROW);
+        const r1 = Math.floor((sp.end - 1) / CHARS_PER_ROW);
+        for (let r = r0; r <= r1; r++) touched.add(r);
+      }
+      const addCutRow = (c: number) => {
+        if (c >= 1 && c <= seqLen) touched.add(Math.floor((c - 1) / CHARS_PER_ROW));
+        if (c > 1 && (c - 1) % CHARS_PER_ROW === 0) touched.add(Math.floor((c - 2) / CHARS_PER_ROW));
+      };
+      addCutRow(hit.cutTop);
+      addCutRow(hit.cutBottom);
+      const minCut = Math.min(hit.cutTop, hit.cutBottom);
+      const maxCut = Math.max(hit.cutTop, hit.cutBottom);
+      if (maxCut - minCut <= 30) {
+        const r0 = Math.floor(Math.max(0, minCut - 1) / CHARS_PER_ROW);
+        const r1 = Math.floor(Math.min(seqLen - 1, maxCut - 1) / CHARS_PER_ROW);
+        for (let r = r0; r <= r1; r++) touched.add(r);
+      }
+      touched.forEach(r => addToRow(r, hit));
+    }
+    return map;
+  }, [filteredSites, seqType, sequence.length, isCircular, totalRows]);
+
+  const rowAnnsMap = useMemo(() => {
+    const map = new Map<number, SeqAnnotation[]>();
+    if (annotations.length === 0 || totalRows === 0) return map;
+    for (const a of annotations) {
+      const s = Math.max(1, Math.min(a.start, a.end));
+      const e = Math.min(sequence.length, Math.max(a.start, a.end));
+      const r0 = Math.floor((s - 1) / CHARS_PER_ROW);
+      const r1 = Math.floor((e - 1) / CHARS_PER_ROW);
+      for (let r = r0; r <= r1; r++) {
+        let arr = map.get(r);
+        if (!arr) {
+          arr = [];
+          map.set(r, arr);
+        }
+        arr.push(a);
+      }
+    }
+    return map;
+  }, [annotations, sequence.length, totalRows]);
+
+  const rowPrimersMap = useMemo(() => {
+    const map = new Map<number, PrimerBindingHit[]>();
+    if (primerHits.length === 0 || totalRows === 0) return map;
+    for (const p of primerHits) {
+      const s = Math.max(1, Math.min(p.start, p.end));
+      const e = Math.min(sequence.length, Math.max(p.start, p.end));
+      const r0 = Math.floor((s - 1) / CHARS_PER_ROW);
+      const r1 = Math.floor((e - 1) / CHARS_PER_ROW);
+      for (let r = r0; r <= r1; r++) {
+        let arr = map.get(r);
+        if (!arr) {
+          arr = [];
+          map.set(r, arr);
+        }
+        arr.push(p);
+      }
+    }
+    return map;
+  }, [primerHits, sequence.length, totalRows]);
+
+  // Estimate row heights and prefix offsets for smooth virtualized scrolling of 100kb+ sequences
+  const rowLayout = useMemo(() => {
+    const offsets = new Float64Array(totalRows + 1);
+    const hasComp = seqType === 'dna' && showComplement;
+    const hasGlobalTrans = seqType === 'dna' && translationFrame > 0;
+    const baseRowH = (hasComp ? 44 : 22) + (hasGlobalTrans ? 22 : 0) + 22; // strands + border/margin
+
+    let y = 0;
+    for (let r = 0; r < totalRows; r++) {
+      offsets[r] = y;
+      let h = baseRowH;
+      const sites = rowSitesMap.get(r);
+      if (sites && sites.length > 0) {
+        h += 24 * Math.min(3, Math.ceil(sites.length / 4));
+      }
+      const anns = rowAnnsMap.get(r);
+      if (anns && anns.length > 0) {
+        let normalCount = 0;
+        for (const a of anns) {
+          if (a.type === 'translation' && seqType === 'dna') {
+            const fCount = a.translationFrames && a.translationFrames.length > 0 ? a.translationFrames.length : 3;
+            h += 28 + fCount * 20;
+          } else {
+            normalCount++;
+          }
+        }
+        if (normalCount > 0) h += 6 + normalCount * 18;
+      }
+      const primers = rowPrimersMap.get(r);
+      if (primers && primers.length > 0) {
+        h += 4 + primers.length * 16;
+      }
+      y += h;
+    }
+    offsets[totalRows] = y;
+    return { offsets, totalHeight: y };
+  }, [totalRows, seqType, showComplement, translationFrame, rowSitesMap, rowAnnsMap, rowPrimersMap]);
+
+  // Scroll smoothly when selection jumps to a row outside current viewport (only on external selection change)
+  useEffect(() => {
+    if (!selection || dragAnchor !== null) return;
+    const el = scrollContainerRef.current;
+    if (!el || totalRows === 0) return;
+    const targetRow = Math.max(0, Math.min(totalRows - 1, Math.floor((selection.start - 1) / CHARS_PER_ROW)));
+    const targetTop = rowLayout.offsets[targetRow] ?? 0;
+    const targetBottom = rowLayout.offsets[targetRow + 1] ?? targetTop + 80;
+    if (targetTop < el.scrollTop || targetBottom > el.scrollTop + el.clientHeight) {
+      el.scrollTo({
+        top: Math.max(0, targetTop - Math.floor(el.clientHeight * 0.25)),
+        behavior: 'smooth',
+      });
+    }
+  }, [selection?.start, selection?.end, totalRows, rowLayout, dragAnchor]);
+
+  // Compute visible virtual row window [startRow .. endRow] via binary search
+  const { startRow, endRow, topSpacerHeight, bottomSpacerHeight } = useMemo(() => {
+    if (totalRows === 0) {
+      return { startRow: 0, endRow: -1, topSpacerHeight: 0, bottomSpacerHeight: 0 };
+    }
+    const { offsets, totalHeight } = rowLayout;
+    const OVERSCAN = 6;
+
+    // Binary search first row with offsets[r+1] >= scrollTop
+    let lo = 0;
+    let hi = totalRows - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if ((offsets[mid + 1] ?? 0) < scrollTop) lo = mid + 1;
+      else hi = mid;
+    }
+    const firstVisible = lo;
+    const viewBottom = scrollTop + Math.max(300, viewportHeight);
+    let lastVisible = firstVisible;
+    while (lastVisible < totalRows - 1 && (offsets[lastVisible + 1] ?? totalHeight) < viewBottom) {
+      lastVisible++;
+    }
+
+    const sRow = Math.max(0, firstVisible - OVERSCAN);
+    const eRow = Math.min(totalRows - 1, lastVisible + OVERSCAN);
+    const topH = offsets[sRow] ?? 0;
+    const renderedEndY = offsets[eRow + 1] ?? totalHeight;
+    const botH = Math.max(0, totalHeight - renderedEndY);
+
+    return {
+      startRow: sRow,
+      endRow: eRow,
+      topSpacerHeight: topH,
+      bottomSpacerHeight: botH,
+    };
+  }, [totalRows, rowLayout, scrollTop, viewportHeight]);
+
   const isPosSelected = (pos1: number): boolean => {
-    if (!selection) return false;
-    if (selection.start <= selection.end) {
-      return pos1 >= selection.start && pos1 <= selection.end;
+    if (!activeSelection) return false;
+    if (activeSelection.start <= activeSelection.end) {
+      return pos1 >= activeSelection.start && pos1 <= activeSelection.end;
     }
     if (isCircular) {
-      return pos1 >= selection.start || pos1 <= selection.end;
+      return pos1 >= activeSelection.start || pos1 <= activeSelection.end;
     }
-    return pos1 >= selection.end && pos1 <= selection.start;
+    return pos1 >= activeSelection.end && pos1 <= activeSelection.start;
   };
 
   const searchHighlightSet = useMemo(() => {
@@ -295,9 +528,9 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
   }, [searchMatches]);
 
   const selectedSubseq = useMemo(() => {
-    if (!selection || !sequence.length) return '';
-    return extractSubsequence(sequence, selection.start, selection.end, isCircular);
-  }, [selection, sequence, isCircular]);
+    if (!activeSelection || !sequence.length) return '';
+    return extractSubsequence(sequence, activeSelection.start, activeSelection.end, isCircular);
+  }, [activeSelection, sequence, isCircular]);
 
   const selectionStats = useMemo(() => {
     if (!selectedSubseq) return null;
@@ -318,10 +551,9 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
 
   const rows = useMemo(() => {
     const list: number[] = [];
-    const cap = Math.min(totalRows, visibleRowLimit);
-    for (let r = 0; r < cap; r++) list.push(r);
+    for (let r = startRow; r <= endRow; r++) list.push(r);
     return list;
-  }, [totalRows, visibleRowLimit]);
+  }, [startRow, endRow]);
 
   if (!sequence.length) {
     return (
@@ -334,12 +566,12 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
   return (
     <div className="flex flex-col h-full bg-[#0b111d] rounded-xl border border-white/10 overflow-hidden">
       {/* Selection Action Bar + Inline Insert/Replace/Delete Editor */}
-      {selection && selectionStats && (
+      {activeSelection && selectionStats && (
         <div className="bg-teal-950/70 border-b border-teal-500/30 text-xs flex-shrink-0">
           <div className="px-3 py-2 flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2.5 text-teal-100 font-mono">
               <span className="font-bold text-teal-300">
-                {selection.start}..{selection.end}
+                {activeSelection.start}..{activeSelection.end}
               </span>
               <span>
                 {selectionStats.length.toLocaleString()} {selectionStats.unit}
@@ -511,7 +743,65 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
                       <span>{isEn ? 'Save AA' : '翻訳保存'}</span>
                     </button>
                   )}
+                  {onRunBlast && selectedSubseq.length >= 11 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onRunBlast({
+                          sequence: selectedSubseq,
+                          seqType: 'dna',
+                          program: 'blastn',
+                          label: `${selection.start}..${selection.end} (${selectedSubseq.length} bp)`,
+                        })
+                      }
+                      className="px-2 py-1 rounded bg-sky-600/30 hover:bg-sky-600/50 border border-sky-400/45 text-sky-100 text-[11px] font-semibold flex items-center gap-1"
+                      title={isEn ? 'Search selected DNA with NCBI BLASTn' : '選択範囲のDNAを NCBI BLASTn で検索'}
+                    >
+                      <Search className="w-3 h-3" />
+                      <span>BLASTn</span>
+                    </button>
+                  )}
+                  {onRunBlast && selectedSubseq.length >= 18 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onRunBlast({
+                          sequence: selectedSubseq,
+                          seqType: 'dna',
+                          program: 'blastp',
+                          label: `${selection.start}..${selection.end} (Translated AA)`,
+                        })
+                      }
+                      className="px-2 py-1 rounded bg-emerald-600/30 hover:bg-emerald-600/50 border border-emerald-400/45 text-emerald-100 text-[11px] font-semibold flex items-center gap-1"
+                      title={
+                        isEn
+                          ? 'Translate selected DNA to amino acids and run NCBI BLASTp'
+                          : '選択範囲をアミノ酸へ自動翻訳して NCBI BLASTp で検索'
+                      }
+                    >
+                      <Search className="w-3 h-3" />
+                      <span>{isEn ? 'AA→BLASTp' : '翻訳BLASTp'}</span>
+                    </button>
+                  )}
                 </>
+              )}
+              {seqType === 'protein' && onRunBlast && selectedSubseq.length >= 6 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onRunBlast({
+                      sequence: selectedSubseq,
+                      seqType: 'protein',
+                      program: 'blastp',
+                      label: `${selection.start}..${selection.end} (${selectedSubseq.length} aa)`,
+                    })
+                  }
+                  className="px-2 py-1 rounded bg-sky-600/30 hover:bg-sky-600/50 border border-sky-400/45 text-sky-100 text-[11px] font-semibold flex items-center gap-1"
+                  title={isEn ? 'Search selected amino acids with NCBI BLASTp' : '選択範囲のアミノ酸を NCBI BLASTp で検索'}
+                >
+                  <Search className="w-3 h-3" />
+                  <span>BLASTp</span>
+                </button>
               )}
               <button
                 type="button"
@@ -767,40 +1057,26 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
         </div>
       )}
 
-      {/* Scrollable Sequence Rows */}
-      <div className="flex-1 overflow-auto custom-scrollbar p-3 font-mono text-[12px] leading-relaxed select-none">
+      {/* Scrollable Virtualized Sequence Rows */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScroll}
+        className="flex-1 overflow-auto custom-scrollbar p-3 font-mono text-[12px] leading-relaxed select-none"
+      >
+        {topSpacerHeight > 0 && <div style={{ height: `${topSpacerHeight}px` }} aria-hidden="true" />}
         {rows.map(rowIdx => {
           const rowStart = rowIdx * CHARS_PER_ROW + 1;
           const rowEnd = Math.min(sequence.length, rowStart + CHARS_PER_ROW - 1);
           const slice = sequence.slice(rowStart - 1, rowEnd);
-          const compSlice = seqType === 'dna' && showComplement ? complementDna(slice) : '';
+          const compSlice = fullComplement ? fullComplement.slice(rowStart - 1, rowEnd) : '';
           const rowWidthPx = getRowWidthPx(slice.length);
           const svgHeight = compSlice ? TOP_STRAND_H + INTER_STRAND_GAP + BOT_STRAND_H : TOP_STRAND_H + 4;
           const midY = compSlice ? TOP_STRAND_H + INTER_STRAND_GAP / 2 : TOP_STRAND_H + 1.5;
 
-          const rowSites = filteredSites.filter(s => s.position >= rowStart && s.position <= rowEnd);
-          const rowOverlaySites = filteredSites.filter(hit => {
-            const spans = getRecognitionSpans(hit, sequence.length, isCircular);
-            const recInRow = spans.some(sp => sp.end >= rowStart && sp.start <= rowEnd);
-            const topInRow = hit.cutTop >= rowStart && hit.cutTop <= rowEnd + 1;
-            const botInRow = hit.cutBottom >= rowStart && hit.cutBottom <= rowEnd + 1;
-            const minCut = Math.min(hit.cutTop, hit.cutBottom);
-            const maxCut = Math.max(hit.cutTop, hit.cutBottom);
-            const overhangSpansRow =
-              maxCut - minCut <= 30 && minCut <= rowEnd && maxCut >= rowStart;
-            return recInRow || topInRow || botInRow || overhangSpansRow;
-          });
-
-          const rowAnns = annotations.filter(a => {
-            const s = Math.min(a.start, a.end);
-            const e = Math.max(a.start, a.end);
-            return e >= rowStart && s <= rowEnd;
-          });
-          const rowPrimers = primerHits.filter(p => {
-            const s = Math.min(p.start, p.end);
-            const e = Math.max(p.start, p.end);
-            return e >= rowStart && s <= rowEnd;
-          });
+          const rowSites = rowSitesMap.get(rowIdx) || [];
+          const rowOverlaySites = rowOverlaySitesMap.get(rowIdx) || [];
+          const rowAnns = rowAnnsMap.get(rowIdx) || [];
+          const rowPrimers = rowPrimersMap.get(rowIdx) || [];
 
           // Build translation row for selected reading frame (1..3)
           let translationChars: string[] = [];
@@ -819,10 +1095,6 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
           return (
             <div
               key={rowIdx}
-              ref={el => {
-                if (el) rowRefs.current.set(rowIdx, el);
-                else rowRefs.current.delete(rowIdx);
-              }}
               className="mb-3 pb-2 border-b border-white/[0.04]"
             >
               {/* Restriction enzyme chips above row */}
@@ -918,18 +1190,22 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
                           key={pos1}
                           style={{ width: `${CHAR_WIDTH_PX}px`, ...groupGapStyle }}
                           onMouseDown={() => {
+                            const nextSel = { start: pos1, end: pos1 };
                             setDragAnchor(pos1);
-                            onSelectRange({ start: pos1, end: pos1 });
+                            setDragSelection(nextSel);
+                            dragSelectionRef.current = nextSel;
                           }}
                           onMouseEnter={() => {
                             if (dragAnchor !== null) {
-                              onSelectRange({
+                              const nextSel = {
                                 start: Math.min(dragAnchor, pos1),
                                 end: Math.max(dragAnchor, pos1),
-                              });
+                              };
+                              setDragSelection(nextSel);
+                              dragSelectionRef.current = nextSel;
                             }
                           }}
-                          className={`inline-block text-center cursor-text rounded-[2px] ${
+                          className={`inline-block flex-shrink-0 text-center cursor-text rounded-[2px] ${
                             selected
                               ? 'bg-teal-500/45 text-white font-bold'
                               : searched
@@ -957,7 +1233,7 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
                           <span
                             key={`c-${pos1}`}
                             style={{ width: `${CHAR_WIDTH_PX}px`, ...groupGapStyle }}
-                            className={`inline-block text-center ${
+                            className={`inline-block flex-shrink-0 text-center ${
                               selected ? 'bg-teal-500/25 text-teal-100' : 'text-gray-400'
                             }`}
                           >
@@ -1177,14 +1453,14 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
                   <span className="w-14 pr-2 text-right text-[9.5px] text-amber-400/70 flex-shrink-0">
                     +{translationFrame}
                   </span>
-                  <div className="flex flex-nowrap" style={{ width: `${rowWidthPx}px` }}>
+                  <div className="flex flex-nowrap flex-shrink-0" style={{ width: `${rowWidthPx}px` }}>
                     {translationChars.map((aa, idx) => {
                       const groupGapStyle = idx > 0 && idx % 10 === 0 ? { marginLeft: `${GROUP_GAP_PX}px` } : undefined;
                       return (
                         <span
                           key={`tr-${rowStart + idx}`}
                           style={{ width: `${CHAR_WIDTH_PX}px`, ...groupGapStyle }}
-                          className={`inline-block text-center text-[10.5px] font-bold ${
+                          className={`inline-block flex-shrink-0 text-center text-[10.5px] font-bold ${
                             aa === 'M'
                               ? 'text-emerald-400'
                               : aa === '*'
@@ -1252,7 +1528,8 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
                             ann.strand,
                             frame,
                             rowStart,
-                            rowEnd
+                            rowEnd,
+                            frames.length === 1 ? (ann.translationAaOffset || 0) : 0
                           );
                           return (
                             <div key={`tr-ann-${ann.id}-f${frame}`} className="flex items-center">
@@ -1328,60 +1605,68 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
                     );
                   })}
 
-              {/* Annotation bars in this row */}
+              {/* Annotation bars in this row (exact pixel-aligned to 10bp base grid) */}
               {rowAnns.filter(ann => ann.type !== 'translation').length > 0 && (
-                <div className="pl-14 mt-1 space-y-0.5 font-sans">
+                <div className="mt-1 space-y-0.5 font-sans">
                   {rowAnns
                     .filter(ann => ann.type !== 'translation')
                     .map(ann => {
-                    const s = Math.max(rowStart, Math.min(ann.start, ann.end));
-                    const e = Math.min(rowEnd, Math.max(ann.start, ann.end));
-                    const leftPct = ((s - rowStart) / slice.length) * 100;
-                    const widthPct = Math.max(2, ((e - s + 1) / slice.length) * 100);
-                    return (
-                      <div key={`ra-${ann.id}`} className="relative h-4 w-full max-w-[630px]">
-                        <button
-                          type="button"
-                          onClick={() => onSelectRange({ start: ann.start, end: ann.end })}
-                          className="absolute h-3.5 rounded-sm px-1.5 text-[9.5px] font-semibold text-white truncate flex items-center"
-                          style={{
-                            left: `${leftPct}%`,
-                            width: `${widthPct}%`,
-                            backgroundColor: ann.color || '#0EA5E9',
-                          }}
-                          title={`${ann.name} (${ann.start}..${ann.end})`}
-                        >
-                          {ann.strand === 1 ? `${ann.name} →` : `← ${ann.name}`}
-                        </button>
-                      </div>
-                    );
-                  })}
+                      const s = Math.max(rowStart, Math.min(ann.start, ann.end));
+                      const e = Math.min(rowEnd, Math.max(ann.start, ann.end));
+                      const leftPx = getCharLeftX(s - rowStart);
+                      const rightPx = getCharLeftX(e - rowStart) + CHAR_WIDTH_PX;
+                      const widthPx = Math.max(CHAR_WIDTH_PX, rightPx - leftPx);
+                      return (
+                        <div key={`ra-${ann.id}`} className="flex items-center">
+                          <span className="w-14 pr-2 flex-shrink-0" aria-hidden="true" />
+                          <div className="relative h-4 flex-shrink-0" style={{ width: `${rowWidthPx}px` }}>
+                            <button
+                              type="button"
+                              onClick={() => onSelectRange({ start: ann.start, end: ann.end })}
+                              className="absolute top-0 h-3.5 rounded-sm px-1 text-[9.5px] font-semibold text-white truncate flex items-center"
+                              style={{
+                                left: `${leftPx}px`,
+                                width: `${widthPx}px`,
+                                backgroundColor: ann.color || '#0EA5E9',
+                              }}
+                              title={`${ann.name} (${ann.start}..${ann.end})`}
+                            >
+                              {ann.strand === 1 ? `${ann.name} →` : `← ${ann.name}`}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                 </div>
               )}
 
-              {/* Primer bars in this row */}
+              {/* Primer bars in this row (exact pixel-aligned to 10bp base grid) */}
               {rowPrimers.length > 0 && (
-                <div className="pl-14 mt-0.5 space-y-0.5 font-sans">
+                <div className="mt-0.5 space-y-0.5 font-sans">
                   {rowPrimers.map((hit, idx) => {
                     const s = Math.max(rowStart, Math.min(hit.start, hit.end));
                     const e = Math.min(rowEnd, Math.max(hit.start, hit.end));
-                    const leftPct = ((s - rowStart) / slice.length) * 100;
-                    const widthPct = Math.max(4, ((e - s + 1) / slice.length) * 100);
+                    const leftPx = getCharLeftX(s - rowStart);
+                    const rightPx = getCharLeftX(e - rowStart) + CHAR_WIDTH_PX;
+                    const widthPx = Math.max(CHAR_WIDTH_PX, rightPx - leftPx);
                     return (
-                      <div key={`rp-${hit.primer.id}-${idx}`} className="relative h-3.5 w-full max-w-[630px]">
-                        <button
-                          type="button"
-                          onClick={() => onSelectRange({ start: hit.start, end: hit.end })}
-                          className={`absolute h-3 rounded-sm px-1 text-[9px] font-semibold truncate flex items-center ${
-                            hit.strand === 1
-                              ? 'bg-cyan-500/30 border border-cyan-400/60 text-cyan-200'
-                              : 'bg-pink-500/30 border border-pink-400/60 text-pink-200'
-                          }`}
-                          style={{ left: `${leftPct}%`, width: `${widthPct}%` }}
-                          title={`Primer: ${hit.primer.name} (${hit.bindingTm}°C, ${hit.mismatches} mm)`}
-                        >
-                          {hit.strand === 1 ? `→ ${hit.primer.name}` : `← ${hit.primer.name}`}
-                        </button>
+                      <div key={`rp-${hit.primer.id}-${idx}`} className="flex items-center">
+                        <span className="w-14 pr-2 flex-shrink-0" aria-hidden="true" />
+                        <div className="relative h-3.5 flex-shrink-0" style={{ width: `${rowWidthPx}px` }}>
+                          <button
+                            type="button"
+                            onClick={() => onSelectRange({ start: hit.start, end: hit.end })}
+                            className={`absolute top-0 h-3 rounded-sm px-1 text-[9px] font-semibold truncate flex items-center ${
+                              hit.strand === 1
+                                ? 'bg-cyan-500/30 border border-cyan-400/60 text-cyan-200'
+                                : 'bg-pink-500/30 border border-pink-400/60 text-pink-200'
+                            }`}
+                            style={{ left: `${leftPx}px`, width: `${widthPx}px` }}
+                            title={`Primer: ${hit.primer.name} (${hit.bindingTm}°C, ${hit.mismatches} mm)`}
+                          >
+                            {hit.strand === 1 ? `→ ${hit.primer.name}` : `← ${hit.primer.name}`}
+                          </button>
+                        </div>
                       </div>
                     );
                   })}
@@ -1391,20 +1676,10 @@ export const SequenceGridView: React.FC<SequenceGridViewProps> = ({
           );
         })}
 
-        {visibleRowLimit < totalRows && (
-          <div className="py-3 text-center">
-            <button
-              type="button"
-              onClick={() => setVisibleRowLimit(v => v + 120)}
-              className="px-4 py-1.5 rounded-lg bg-white/5 hover:bg-white/15 border border-white/10 text-xs text-gray-200 font-sans"
-            >
-              {isEn
-                ? `Show more (${((totalRows - visibleRowLimit) * CHARS_PER_ROW).toLocaleString()} ${seqType === 'protein' ? 'aa' : 'bp'} remaining)`
-                : `続きを表示（残り ${((totalRows - visibleRowLimit) * CHARS_PER_ROW).toLocaleString()} ${seqType === 'protein' ? 'aa' : 'bp'}）`}
-            </button>
-          </div>
-        )}
+        {bottomSpacerHeight > 0 && <div style={{ height: `${bottomSpacerHeight}px` }} aria-hidden="true" />}
       </div>
     </div>
   );
 };
+
+export const SequenceGridView = React.memo(SequenceGridViewInner);

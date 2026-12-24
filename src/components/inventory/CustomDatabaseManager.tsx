@@ -14,6 +14,7 @@ import {
   type ColumnCategory,
   type CustomDb,
   type CustomDbItem,
+  type BoxLayoutConfig,
   PRESET_TEMPLATES,
   COLUMN_CATEGORY_META,
   cleanDnaSequence,
@@ -23,7 +24,9 @@ import {
   indexToExcelCol,
   createBlankColumns,
   formatCellDisplayValue,
+  resolveBoxLayoutConfig,
 } from './customDbTypes';
+import { FreezerBoxView, type FreezerBoxRowItem } from './FreezerBoxView';
 
 // Re-export for backwards compatibility
 export {
@@ -199,10 +202,14 @@ export const CustomDatabaseManager: React.FC = () => {
   const [loading, setLoading] = useState(false);
   const [sheetLoading, setSheetLoading] = useState(false);
 
-  // Live Spreadsheet State
+  // Live Spreadsheet & Box Map State
+  const [viewMode, setViewMode] = useState<'sheet' | 'box'>('sheet');
   const [sheetName, setSheetName] = useState('');
   const [columns, setColumns] = useState<ColumnDef[]>([]);
   const [rows, setRows] = useState<GridRow[]>([]);
+  const [boxConfig, setBoxConfig] = useState<BoxLayoutConfig>(() =>
+    resolveBoxLayoutConfig(undefined, [])
+  );
   const [isDirty, setIsDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [lastSavedTime, setLastSavedTime] = useState<string>('');
@@ -311,9 +318,12 @@ export const CustomDatabaseManager: React.FC = () => {
         id: it.id,
         data: recomputeSequenceRow(it.data || {}, cols),
       }));
+      const resolvedBox = resolveBoxLayoutConfig(dbObj.box_config, cols);
       setSheetName(dbObj.name);
       setColumns(cols);
       setRows(padGridRows(loadedRows));
+      setBoxConfig(resolvedBox);
+      setViewMode(resolvedBox.defaultViewMode === 'box' ? 'box' : 'sheet');
       setUndoStack([]);
       setRedoStack([]);
       setSelectedCell(null);
@@ -334,53 +344,249 @@ export const CustomDatabaseManager: React.FC = () => {
     }
   }, [activeDbId]);
 
-  // ─── Save Sheet (Bulk Sync) ───────────────────────────────────────────────
-  const handleSaveSheet = useCallback(async (silent = false) => {
-    if (!activeDbId) return;
-    setSaving(true);
-    try {
-      // Keep only non-empty rows (preserve exact row order!)
-      const nonEmptyRows = rows
-        .filter(r => isRowNonEmpty(r.data, columns))
-        .map(r => ({
+  const effectiveBoxConfig = useMemo(
+    () => resolveBoxLayoutConfig(boxConfig, columns),
+    [boxConfig, columns]
+  );
+
+  // ─── Save Sheet & Box Config (Bulk Sync) ──────────────────────────────────
+  const performBulkSync = useCallback(
+    async (
+      colsToSave: ColumnDef[],
+      rowsToSave: GridRow[],
+      configToSave: BoxLayoutConfig,
+      silent = false
+    ) => {
+      if (!activeDbId) return;
+      setSaving(true);
+      try {
+        // Keep only non-empty rows (preserve exact row order!)
+        const nonEmptySourceRows = rowsToSave.filter(r => isRowNonEmpty(r.data, colsToSave));
+        const nonEmptyRows = nonEmptySourceRows.map(r => ({
           id: r.id,
-          data: recomputeSequenceRow(r.data, columns),
+          data: recomputeSequenceRow(r.data, colsToSave),
         }));
 
-      const res = await api.put<{ database: CustomDb; items: CustomDbItem[] }>(
-        `/custom-databases/${activeDbId}/bulk-sync`,
-        {
-          name: sheetName.trim() || activeDb?.name || 'Untitled Sheet',
-          columns,
-          items: nonEmptyRows,
-        }
-      );
+        const res = await api.put<{ database: CustomDb; items: CustomDbItem[] }>(
+          `/custom-databases/${activeDbId}/bulk-sync`,
+          {
+            name: sheetName.trim() || activeDb?.name || 'Untitled Sheet',
+            columns: colsToSave,
+            items: nonEmptyRows,
+            box_config: configToSave,
+          }
+        );
 
-      // Update saved IDs back onto rows without resetting scroll or blank tail
-      const syncedRows: GridRow[] = (res.items || []).map(it => ({
-        rowUid: makeRowUid(),
-        id: it.id,
-        data: it.data || {},
-      }));
-      setRows(padGridRows(syncedRows, Math.max(MIN_VISIBLE_ROWS, rows.length)));
-      setDatabases(prev => prev.map(d => (d.id === res.database.id ? res.database : d)));
-      setIsDirty(false);
-      setLastSavedTime(new Date().toLocaleTimeString(isEn ? 'en-US' : 'ja-JP', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-      if (!silent) {
-        addToast(
-          'success',
-          isEn
-            ? `Saved "${res.database.name}" (${nonEmptyRows.length} rows)`
-            : `「${res.database.name}」を保存しました (${nonEmptyRows.length}行)`
+        // Attach newly assigned DB IDs back onto rows by rowUid without resetting scroll, cursor, or blank tail
+        const uidToId = new Map<string, number>();
+        (res.items || []).forEach((it, idx) => {
+          const srcUid = nonEmptySourceRows[idx]?.rowUid;
+          if (srcUid && typeof it.id === 'number') {
+            uidToId.set(srcUid, it.id);
+          }
+        });
+        setRows(prev =>
+          padGridRows(
+            prev.map(r => (uidToId.has(r.rowUid) ? { ...r, id: uidToId.get(r.rowUid) } : r)),
+            Math.max(MIN_VISIBLE_ROWS, prev.length)
+          )
+        );
+        setDatabases(prev => prev.map(d => (d.id === res.database.id ? res.database : d)));
+        setIsDirty(false);
+        setLastSavedTime(
+          new Date().toLocaleTimeString(isEn ? 'en-US' : 'ja-JP', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          })
+        );
+        if (!silent) {
+          addToast(
+            'success',
+            isEn
+              ? `Saved "${res.database.name}" (${nonEmptyRows.length} rows)`
+              : `「${res.database.name}」を保存しました (${nonEmptyRows.length}行)`
+          );
+        }
+      } catch (err: any) {
+        console.error('Bulk sync failed:', err);
+        addToast('error', err.message || (isEn ? 'Failed to save' : '保存に失敗しました'));
+      } finally {
+        setSaving(false);
+      }
+    },
+    [activeDbId, sheetName, activeDb?.name, addToast, isEn]
+  );
+
+  const handleSaveSheet = useCallback(
+    async (silent = false) => {
+      await performBulkSync(columns, rows, effectiveBoxConfig, silent);
+    },
+    [performBulkSync, columns, rows, effectiveBoxConfig]
+  );
+
+  // ─── Freezer Box / Well-Plate Synchronization Handlers ────────────────────
+  const nonEmptyBoxRows = useMemo<FreezerBoxRowItem[]>(
+    () =>
+      rows
+        .map((r, idx) => ({ rowUid: r.rowUid, id: r.id, rowIndex: idx, data: r.data }))
+        .filter(r => isRowNonEmpty(r.data, columns)),
+    [rows, columns]
+  );
+
+  const handleUpdateBoxConfig = useCallback(
+    async (nextConfig: BoxLayoutConfig, persistNow = false) => {
+      const mergedConfig: BoxLayoutConfig = {
+        ...nextConfig,
+        defaultViewMode: nextConfig.defaultViewMode ?? viewMode,
+      };
+      setBoxConfig(mergedConfig);
+      if (activeDbId) {
+        setDatabases(prev =>
+          prev.map(d => (d.id === activeDbId ? { ...d, box_config: mergedConfig } : d))
         );
       }
-    } catch (err: any) {
-      console.error('Bulk sync failed:', err);
-      addToast('error', err.message || (isEn ? 'Failed to save' : '保存に失敗しました'));
-    } finally {
-      setSaving(false);
-    }
-  }, [activeDbId, rows, columns, sheetName, activeDb?.name, addToast, isEn]);
+      if (persistNow && activeDbId) {
+        try {
+          const updated = await api.put<CustomDb>(`/custom-databases/${activeDbId}`, {
+            box_config: mergedConfig,
+          });
+          setDatabases(prev => prev.map(d => (d.id === updated.id ? updated : d)));
+        } catch (err) {
+          console.error('Failed to persist box_config:', err);
+          setIsDirty(true);
+        }
+      } else {
+        setIsDirty(true);
+      }
+    },
+    [activeDbId, viewMode]
+  );
+
+  const handleSwitchViewMode = useCallback(
+    (nextMode: 'sheet' | 'box') => {
+      if (viewMode === nextMode) return;
+      setViewMode(nextMode);
+      void handleUpdateBoxConfig({ ...effectiveBoxConfig, defaultViewMode: nextMode }, true);
+    },
+    [viewMode, effectiveBoxConfig, handleUpdateBoxConfig]
+  );
+
+  const handleAutoAddBoxColumns = useCallback(
+    (colsToAppend: ColumnDef[], configPatch: Partial<BoxLayoutConfig>) => {
+      pushUndo(columns, rows);
+      const nextCols = [...columns, ...colsToAppend];
+      const nextCfg = resolveBoxLayoutConfig({ ...effectiveBoxConfig, ...configPatch }, nextCols);
+      setColumns(nextCols);
+      setBoxConfig(nextCfg);
+      performBulkSync(nextCols, rows, nextCfg, true);
+    },
+    [columns, rows, effectiveBoxConfig, pushUndo, performBulkSync]
+  );
+
+  const handleBoxUpdateRowData = useCallback(
+    (rowUid: string, nextData: Record<string, any>, persistNow = false) => {
+      if (persistNow) pushUndo(columns, rows);
+      const computedData = recomputeSequenceRow(nextData, columns);
+      const nextRows = rows.map(r => (r.rowUid === rowUid ? { ...r, data: computedData } : r));
+      setRows(nextRows);
+      if (persistNow) {
+        performBulkSync(columns, nextRows, effectiveBoxConfig, true);
+      } else {
+        setIsDirty(true);
+      }
+    },
+    [columns, rows, effectiveBoxConfig, pushUndo, performBulkSync]
+  );
+
+  const handleBoxBatchUpdateRows = useCallback(
+    (
+      updates: Array<{ rowUid: string; nextData: Record<string, any> }>,
+      persistNow = true
+    ) => {
+      pushUndo(columns, rows);
+      const updateMap = new Map(
+        updates.map(u => [u.rowUid, recomputeSequenceRow(u.nextData, columns)])
+      );
+      const nextRows = rows.map(r =>
+        updateMap.has(r.rowUid) ? { ...r, data: updateMap.get(r.rowUid)! } : r
+      );
+      setRows(nextRows);
+      if (persistNow) {
+        performBulkSync(columns, nextRows, effectiveBoxConfig, true);
+      } else {
+        setIsDirty(true);
+      }
+    },
+    [columns, rows, effectiveBoxConfig, pushUndo, performBulkSync]
+  );
+
+  const handleBoxCreateRowAtWell = useCallback(
+    (initialData: Record<string, any>): string => {
+      pushUndo(columns, rows);
+      const computedData = recomputeSequenceRow(initialData, columns);
+      const firstBlankIdx = rows.findIndex(r => !isRowNonEmpty(r.data, columns));
+      let createdUid = '';
+      let nextRows: GridRow[];
+      if (firstBlankIdx >= 0) {
+        createdUid = rows[firstBlankIdx]!.rowUid;
+        nextRows = rows.map((r, idx) =>
+          idx === firstBlankIdx ? { ...r, data: computedData } : r
+        );
+      } else {
+        createdUid = makeRowUid();
+        nextRows = [...rows, { rowUid: createdUid, data: computedData }];
+      }
+      const padded = padGridRows(nextRows, Math.max(MIN_VISIBLE_ROWS, nextRows.length));
+      setRows(padded);
+      performBulkSync(columns, padded, effectiveBoxConfig, true);
+      return createdUid;
+    },
+    [columns, rows, effectiveBoxConfig, pushUndo, performBulkSync]
+  );
+
+  const handleJumpToSheetRow = useCallback(
+    (rowUid: string) => {
+      const targetRow = rows.find(r => r.rowUid === rowUid);
+      if (!targetRow) return;
+
+      let nextQuery = searchQuery;
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        const matches = columns.some(col =>
+          formatCellDisplayValue(targetRow.data[col.key], col).toLowerCase().includes(q)
+        );
+        if (!matches) {
+          nextQuery = '';
+          setSearchQuery('');
+        }
+      }
+
+      setViewMode('sheet');
+      setSortConfig(null);
+
+      setTimeout(() => {
+        const visibleList = nextQuery.trim()
+          ? rows.filter(r =>
+              columns.some(col =>
+                formatCellDisplayValue(r.data[col.key], col)
+                  .toLowerCase()
+                  .includes(nextQuery.trim().toLowerCase())
+              )
+            )
+          : rows;
+        const dispIdx = visibleList.findIndex(r => r.rowUid === rowUid);
+        if (dispIdx >= 0) {
+          setSelectedCell({ rowIdx: dispIdx, colIdx: 0 });
+        }
+        const trEl = gridContainerRef.current?.querySelector(
+          `tr[data-row-uid="${rowUid}"]`
+        ) as HTMLElement | null;
+        trEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }, 50);
+    },
+    [rows, columns, searchQuery]
+  );
 
   // Auto-save after 1.5s of inactivity when dirty
   useEffect(() => {
@@ -1363,9 +1569,37 @@ export const CustomDatabaseManager: React.FC = () => {
                 setSheetName(e.target.value);
                 setIsDirty(true);
               }}
-              className="bg-white/5 border border-white/10 focus:border-indigo-500 rounded-lg px-2.5 py-1 text-xs font-bold text-white outline-none w-48"
+              className="bg-white/5 border border-white/10 focus:border-indigo-500 rounded-lg px-2.5 py-1 text-xs font-bold text-white outline-none w-44"
               placeholder={isEn ? 'Sheet name...' : 'シート名...'}
             />
+
+            {/* View Mode Toggle Pill: Sheet View vs Box / Plate Map (saved per database) */}
+            <div className="flex items-center p-0.5 rounded-lg bg-black/40 border border-white/15">
+              <button
+                type="button"
+                onClick={() => handleSwitchViewMode('sheet')}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  viewMode === 'sheet'
+                    ? 'bg-teal-600 text-white shadow-sm'
+                    : 'text-gray-400 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Sheet View' : '表ビュー (Excelシート)'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchViewMode('box')}
+                className={`px-2.5 py-1 rounded-md text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                  viewMode === 'box'
+                    ? 'bg-teal-600 text-white shadow-sm'
+                    : 'text-gray-400 hover:text-white hover:bg-white/5'
+                }`}
+              >
+                <Grid3X3 className="w-3.5 h-3.5" />
+                <span>{isEn ? 'Box / Plate Map' : 'ボックス / プレートマップ'}</span>
+              </button>
+            </div>
 
             {/* Undo / Redo */}
             <div className="flex items-center gap-0.5 bg-white/5 rounded-lg p-0.5 border border-white/10">
@@ -1389,61 +1623,65 @@ export const CustomDatabaseManager: React.FC = () => {
               </button>
             </div>
 
-            {/* Add Row / Add Column */}
-            <button
-              type="button"
-              onClick={() => appendBlankRows(50)}
-              className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 flex items-center gap-1"
-              title={isEn ? 'Append 50 blank rows' : '空白行を50行追加'}
-            >
-              <Rows className="w-3.5 h-3.5 text-emerald-400" />
-              <span>{isEn ? '+50 Rows' : '+50行追加'}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => insertColumnAt(columns.length)}
-              className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 flex items-center gap-1"
-              title={isEn ? 'Add a column on the right' : '右端に列を追加'}
-            >
-              <Columns className="w-3.5 h-3.5 text-indigo-400" />
-              <span>{isEn ? '+Column' : '+列追加'}</span>
-            </button>
-
-            {/* Duplicate highlight toggle */}
-            <button
-              type="button"
-              onClick={() => setHighlightDuplicates(v => !v)}
-              className={`px-2 py-1 rounded-lg border flex items-center gap-1 transition-colors ${
-                highlightDuplicates
-                  ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
-                  : 'bg-white/5 border-white/10 text-gray-400 hover:text-white'
-              }`}
-              title={isEn ? 'Highlight duplicate IDs, sequences, or values' : '重複するID・配列・値をハイライト表示'}
-            >
-              <AlertTriangle className="w-3.5 h-3.5" />
-              <span>{isEn ? 'Duplicates' : '重複チェック'}</span>
-            </button>
-
-            {/* Search */}
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 text-gray-500 absolute left-2.5 top-1.5" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={isEn ? 'Search in sheet...' : 'シート内検索...'}
-                className="bg-black/30 border border-white/10 rounded-lg pl-8 pr-6 py-1 text-xs text-white outline-none focus:border-indigo-500 w-44"
-              />
-              {searchQuery && (
+            {viewMode === 'sheet' && (
+              <>
+                {/* Add Row / Add Column */}
                 <button
                   type="button"
-                  onClick={() => setSearchQuery('')}
-                  className="absolute right-1.5 top-1.5 text-gray-400 hover:text-white"
+                  onClick={() => appendBlankRows(50)}
+                  className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 flex items-center gap-1"
+                  title={isEn ? 'Append 50 blank rows' : '空白行を50行追加'}
                 >
-                  <X className="w-3.5 h-3.5" />
+                  <Rows className="w-3.5 h-3.5 text-emerald-400" />
+                  <span>{isEn ? '+50 Rows' : '+50行追加'}</span>
                 </button>
-              )}
-            </div>
+                <button
+                  type="button"
+                  onClick={() => insertColumnAt(columns.length)}
+                  className="px-2 py-1 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-gray-300 flex items-center gap-1"
+                  title={isEn ? 'Add a column on the right' : '右端に列を追加'}
+                >
+                  <Columns className="w-3.5 h-3.5 text-indigo-400" />
+                  <span>{isEn ? '+Column' : '+列追加'}</span>
+                </button>
+
+                {/* Duplicate highlight toggle */}
+                <button
+                  type="button"
+                  onClick={() => setHighlightDuplicates(v => !v)}
+                  className={`px-2 py-1 rounded-lg border flex items-center gap-1 transition-colors ${
+                    highlightDuplicates
+                      ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                      : 'bg-white/5 border-white/10 text-gray-400 hover:text-white'
+                  }`}
+                  title={isEn ? 'Highlight duplicate IDs, sequences, or values' : '重複するID・配列・値をハイライト表示'}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>{isEn ? 'Duplicates' : '重複チェック'}</span>
+                </button>
+
+                {/* Search */}
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-gray-500 absolute left-2.5 top-1.5" />
+                  <input
+                    type="text"
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    placeholder={isEn ? 'Search in sheet...' : 'シート内検索...'}
+                    className="bg-black/30 border border-white/10 rounded-lg pl-8 pr-6 py-1 text-xs text-white outline-none focus:border-indigo-500 w-44"
+                  />
+                  {searchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setSearchQuery('')}
+                      className="absolute right-1.5 top-1.5 text-gray-400 hover:text-white"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
           </div>
 
           <div className="flex items-center gap-2">
@@ -1524,6 +1762,29 @@ export const CustomDatabaseManager: React.FC = () => {
               <Upload className="w-4 h-4" /> {isEn ? 'Import .xlsx / .csv' : '.xlsx / .csv を読み込み'}
             </button>
           </div>
+        </div>
+      ) : viewMode === 'box' ? (
+        <div className="relative flex-1 overflow-auto custom-scrollbar">
+          {sheetLoading && (
+            <div className="absolute inset-0 bg-black/40 z-30 flex items-center justify-center text-xs text-gray-200">
+              {isEn ? 'Loading box map...' : 'ボックスマップを読み込み中...'}
+            </div>
+          )}
+          <FreezerBoxView
+            db={activeDb}
+            sheetName={sheetName}
+            columns={columns}
+            rows={nonEmptyBoxRows}
+            boxConfig={effectiveBoxConfig}
+            searchQuery={searchQuery}
+            onSearchQueryChange={setSearchQuery}
+            onUpdateBoxConfig={handleUpdateBoxConfig}
+            onAutoAddBoxColumns={handleAutoAddBoxColumns}
+            onUpdateRowData={handleBoxUpdateRowData}
+            onBatchUpdateRows={handleBoxBatchUpdateRows}
+            onCreateRowAtWell={handleBoxCreateRowAtWell}
+            onJumpToSheetRow={handleJumpToSheetRow}
+          />
         </div>
       ) : (
         <div
@@ -1653,7 +1914,7 @@ export const CustomDatabaseManager: React.FC = () => {
 
             <tbody>
               {displayedRows.map((dispRow, rowIdx) => (
-                <tr key={dispRow.rowUid} className="hover:bg-white/[0.025]">
+                <tr key={dispRow.rowUid} data-row-uid={dispRow.rowUid} className="hover:bg-white/[0.025]">
                   {/* Left Row Number Gutter (Right-click for row/category context menu) */}
                   <td
                     onContextMenu={(e) => {
@@ -1767,7 +2028,11 @@ export const CustomDatabaseManager: React.FC = () => {
                   : 'bg-white/[0.03] text-gray-400 border-transparent hover:bg-white/10 hover:text-white'
               }`}
             >
-              <DatabaseIcon className="w-3 h-3 opacity-75" />
+              {dbItem.box_config?.defaultViewMode === 'box' ? (
+                <Grid3X3 className="w-3 h-3 text-teal-400 opacity-90" />
+              ) : (
+                <FileSpreadsheet className="w-3 h-3 opacity-75" />
+              )}
               <span className="max-w-[160px] truncate">{dbItem.name}</span>
               <span className="text-[10px] opacity-60 font-mono">({dbItem.item_count || 0})</span>
             </button>
