@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-3.1.0-blue" alt="Version">
+  <img src="https://img.shields.io/badge/version-3.1.1-blue" alt="Version">
   <img src="https://img.shields.io/badge/license-BSL--1.1-green" alt="License">
   <img src="https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey" alt="Platform">
 </p>
@@ -66,15 +66,17 @@ It provides all the essential management features needed for research activities
 - **Checklists** — Record completion with a single click from the Dashboard.
 
 ### 🎯 Milestones & Priority Tree
-- **Goal Management** — Set research goals with deadlines, subtasks, and qualitative/quantitative/count data tracking.
-- **Compact Drag-and-Drop Priority Tree (`NOW / NEXT / LATER / IDEAS`)** — View all tasks and subtasks as clean title-only blocks (click any block to expand details) and freely reorder priority within or across tiers via drag-and-drop.
+- **Goal Management** — Set research goals with deadlines, subtasks, and qualitative/quantitative/count data tracking with instant optimistic UI updates.
+- **Compact Drag-and-Drop Priority Tree (`NOW / NEXT / LATER / IDEAS`)** — View all tasks and subtasks as clean title-only blocks (click any block to expand details) and freely reorder priority within or across tiers via **elevated tactile drag-and-drop** (lifted floating drag card, recessed origin socket, glowing insertion rails, landing settle animation, and accurate promote/demote notifications).
 - **Progress Bars** — Real-time display of completion rates on the Dashboard.
 
 ### 📦 Inventory & Excel-Like Custom Databases
 - **Reagents & Supplies** — Register name, category, supplier, catalog number, minimum stock alerts, and experiment consumption links.
-- **Excel-Like Custom Database Manager** — Manage scattered lab spreadsheets (Primers, Plasmids, Cell Lines, Antibodies, Strains, Samples, etc.) in a unified spreadsheet grid (50 default rows, expandable in +50 row increments) without unwanted automatic date conversion.
-- **Typed Columns & Right-Click Categories** — Right-click any column header to assign value categories (Text, Number, Count Radio Button, or Date), import/export CSV/Excel, and filter records effortlessly.
-- **Freezer Box & Well-Plate Visual Map** — Switch any custom database between the Excel-style sheet and an interactive visual grid supporting **9×9 / 10×10 cryoboxes**, **96-well (8×12) / 384-well (16×24) plates**, and custom `R×C` dimensions, with multi-box tabs, categorical color-coding, drag-and-drop tube relocation, quick assignment of unplaced tubes, and printable SVG/PNG lid maps.
+- **Excel-Like Custom Database Manager** — Manage scattered lab spreadsheets (Primers, Plasmids, Cell Lines, Antibodies, Strains, Samples, etc.) in a unified spreadsheet grid (50 default rows, expandable in +50 row increments) without unwanted automatic date conversion, complete with **unsaved-changes leave protection**.
+- **Excel-Style Bottom-Right Drag-Fill Handle & Smart Series Selector** — Drag from the bottom-right corner of any selected cell vertically or horizontally to copy or auto-fill series; for values containing multiple numbers (e.g., `P-2026-001`, `Box1-A01`), choose **plain copy** or pick **which exact number segment to increment** with customizable step (`+1`, `-1`, `+2`, `+5`, `+10`, custom), zero-padding preservation (`001 → 002`), and true calendar series for Date columns.
+- **Search-Centered Database Organizer** — Collapsible left organizer sidebar with live **cross-database search** across DB names, folders, memos, column headers, and **cell contents across all databases** (with clickable matching-row previews that jump straight to the row), plus folder grouping, pinning, quick view-mode filters, sorting, and inline bottom-tab filtering.
+- **Typed Columns & Right-Click Categories** — Right-click any column header to assign value categories (Text, Number, Count Radio Button, Date, DNA Sequence, Dropdown, Tags), import/export CSV/Excel, and filter records effortlessly.
+- **Per-Database Freezer Box & Well-Plate Visual Map** — Switch each custom database independently between the Excel-style sheet and an interactive visual grid (persisted per database) supporting **9×9 / 10×10 cryoboxes**, **96-well (8×12) / 384-well (16×24) plates**, and custom `R×C` dimensions, with multi-box tabs, categorical color-coding, drag-and-drop tube relocation, quick assignment of unplaced tubes, and printable SVG/PNG lid maps.
 - **Filtered Table Insertion** — Multi-stage filter extraction (`Project` → `Purpose` → drop unwanted columns/rows → **Insert**) to embed clean Markdown/HTML tables directly into Lab Notebooks, Research Documents, and the Paper Editor.
 
 ### 📝 Lab Notebook, Documents & Paper Editor (Manuscript Studio)
@@ -82,7 +84,7 @@ It provides all the essential management features needed for research activities
 - **Markdown, Code Blocks & LaTeX Editor** — Dual-mode editor with properly styled fenced code blocks, customizable table row × column insertion, and $\KaTeX$ math rendering.
 - **Microscope TIFF Auto-Conversion & Image Editor** — Automatically converts 16-bit fluorescent microscopy `.tif`/`.tiff` files to editable `.png` on upload/drop/paste, with full pre-insertion cropping, 90° rotation, flipping, text labels, and experimental stamps (〇, ✕, Arrows, auto-incrementing Numbers).
 - **Clean Paper Notebook Printout** — Optimized pagination and code-block rendering for pasting batch-printed notes cleanly into physical lab notebooks.
-- **Manuscript Studio (Word-Like Paper Editor)** — Full rich-text academic manuscript editor featuring `.docx` upload/export, lightweight PDF export, **Word-editable LaTeX equation blocks & inline equations** (rendered live with KaTeX, auto-numbered `(1)` with `Eq. 1` cross-references, and exported as native Microsoft Word OMML `<m:oMath>` equations editable directly in Word), version snapshot history with visual diff & restore, Literature DB citation insertion (Nature/Cell/APA/Vancouver styles + automatic bibliography), independent manual section start points & hierarchy levels (L1–L4), and selectable draft storage (Local or Google Drive).
+- **Manuscript Studio (Word-Like Paper Editor)** — Full rich-text academic manuscript editor featuring `.docx` upload/export, lightweight PDF export, **Word-editable LaTeX equation blocks & inline equations** (rendered live with KaTeX, auto-numbered `(1)` with `Eq. 1` cross-references, and exported as native Microsoft Word OMML `<m:oMath>` equations editable directly in Word), version snapshot history with visual diff & restore, Literature DB citation insertion & editing (Nature/Cell/APA/Vancouver styles + automatic bibliography, **preserving existing selections prioritized at the top** when editing inserted citations), independent manual section start points & hierarchy levels (L1–L4), selectable draft storage (Local or Google Drive), and **unsaved-changes leave protection**.
 - **Local Markdown Storage** — Automatically saved as `.md` files in `data/notebooks/` and `data/documents/`, compatible with external editors like Obsidian and VSCode.
 
 ### 🧬 DNA / Protein Viewer & Analysis Studio (`/analysis/sequence`)
@@ -103,7 +105,7 @@ It provides all the essential management features needed for research activities
 - **Built-In Statistical Tests & RT-qPCR $\Delta\Delta C_t$** — Pure client-side Welch's/Student's/Paired *t*-tests, Mann-Whitney *U*, One-way ANOVA + **Tukey-Kramer HSD with automatic Compact Letter Display (`a`, `b`, `ab`, `c`)**, Dunnett/Holm multiple comparisons (`*`, `**`, `***`, `n.s.`), linear regression ($R^2$, $p$), and an **RT-qPCR $\Delta\Delta C_t$** fold-change pipeline across Bar+Jitter, Box+Jitter, Line, and Scatter plots (vector SVG & 300-DPI PNG export).
 
 ### 🔍 Global Command Palette (`Ctrl + K` / `Cmd + K`)
-- **Instant Cross-App & Subsequence Search** — Search from anywhere across pages, Lab Notebooks, Research Documents, Manuscripts, Literature, Reagents, Custom Database rows, Protocols, Milestones, and DNA/Protein sequences—including **Forward and Reverse-Complement nucleotide/peptide subsequence matching** across all plasmids and primers with exact coordinate hits.
+- **Instant Cross-App, Subsequence & Deep-Link Search** — Search from anywhere across pages, Lab Notebooks, Research Documents, Manuscripts, Literature, Reagents, Custom Database rows, Protocols, Milestones, and DNA/Protein sequences—including **Forward and Reverse-Complement nucleotide/peptide subsequence matching** across all plasmids and primers with exact coordinate hits, **direct paper detail/PDF modal opening** when jumping to Literature results, and **direct database & row jumping** for Custom Databases.
 
 ### 🤖 Gemini AI Research Assistant
 - **Integrated AI Support** — Powered by the official `@google/genai` SDK (Interactions API with `store: false` so unpublished research data is not retained server-side).
@@ -123,7 +125,7 @@ It provides all the essential management features needed for research activities
 
 ### ⚙️ Themes, Seasonal Icons & Other Features
 - **8 Visual Themes** — Light, Dark, System, **Forest** (green & warm brown), **Dreamy** (pastel sky blue & pink), **Metallic** (futuristic brushed steel & cobalt blue), **Cheddar Cheese** (vibrant yellow & amber), and **Precious Purple** (deep dark plum & regal amethyst).
-- **10 Seasonal Event Icons** — The LabFlow flask icon and browser favicon automatically dress up for seasonal events (New Year, Valentine's Day, Sakura, Rainy Season/Hydrangea & Snail, Tanabata, Harvest Moon, Nobel Prize Announcement Week, Halloween, Autumn Leaves, and Christmas), with live preview & toggle in Settings.
+- **10 Seasonal Event Icons & Responsive UX (Doherty Threshold)** — The LabFlow flask icon and browser favicon automatically dress up for seasonal events (New Year, Valentine's Day, Sakura, Rainy Season/Hydrangea & Snail, Tanabata, Harvest Moon, Nobel Prize Announcement Week, Halloween, Autumn Leaves, and Christmas) with live preview & toggle in Settings, alongside route chunk prefetching on sidebar hover, structured skeleton loaders, optimistic UI updates, and an automatically synced version badge.
 - **Bilingual Interface** — Complete English and Japanese UI switching.
 - **Data Backup** — One-click backup for the SQLite database.
 - **Automatic Updates** — One-click update to the latest version from GitHub Releases.

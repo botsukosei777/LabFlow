@@ -1,4 +1,5 @@
-import React, { useState, useEffect, useMemo, useContext } from 'react';
+import React, { useState, useEffect, useMemo, useContext, useRef } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { api } from '../api/client';
 import { ToastContext } from '../App';
@@ -47,12 +48,16 @@ export default function Literature() {
   const { t, i18n } = useTranslation();
   const isEn = i18n.language?.startsWith('en');
   const { addToast } = useContext(ToastContext);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const targetLitIdParam = searchParams.get('litId') || searchParams.get('id');
 
   const getPaperTypeLabel = (type: PaperType) => {
     return t(`literature.types.${type}`, { defaultValue: PAPER_TYPE_LABELS[type]?.label || type });
   };
 
   const [items, setItems] = useState<LiteratureItem[]>([]);
+  const itemsRef = useRef<LiteratureItem[]>(items);
+  itemsRef.current = items;
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [selectedProject, setSelectedProject] = useState('');
@@ -144,6 +149,62 @@ export default function Literature() {
   useEffect(() => {
     loadData();
   }, [selectedProject, selectedPaperType, selectedReadStatus, selectedTag, sortBy, sortOrder]);
+
+  // Deep-link from Global Command Palette (Ctrl+K) or URL (?litId=123 / ?id=123)
+  useEffect(() => {
+    if (!targetLitIdParam) return;
+    const litId = Number(targetLitIdParam);
+    const clearLitParam = () => {
+      setSearchParams(
+        prev => {
+          const next = new URLSearchParams(prev);
+          next.delete('litId');
+          next.delete('id');
+          return next;
+        },
+        { replace: true }
+      );
+    };
+
+    if (!Number.isInteger(litId) || litId <= 0) {
+      clearLitParam();
+      return;
+    }
+
+    const openTargetDetail = (item: LiteratureItem) => {
+      setShowAddModal(false);
+      setShowEditModal(false);
+      setShowPdfViewer(null);
+      setActiveItem(item);
+      setShowDetailModal(true);
+      clearLitParam();
+    };
+
+    const existing = itemsRef.current.find(i => i.id === litId);
+    if (existing) {
+      openTargetDetail(existing);
+      return;
+    }
+
+    let cancelled = false;
+    api
+      .get<LiteratureItem>(`/literature/${litId}`)
+      .then(fetched => {
+        if (cancelled) return;
+        if (fetched && fetched.id) {
+          openTargetDetail(fetched);
+        } else {
+          clearLitParam();
+        }
+      })
+      .catch(() => {
+        if (!cancelled) clearLitParam();
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [targetLitIdParam, setSearchParams]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();

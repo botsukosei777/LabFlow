@@ -1,8 +1,8 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   Search, BookOpen, X, Check, ExternalLink,
-  ChevronDown, Filter, FileText, Sparkles
+  ChevronDown, Filter, FileText, Sparkles, Plus
 } from 'lucide-react';
 import type { LiteratureItem } from '../../types';
 import {
@@ -20,6 +20,10 @@ interface CitationPickerModalProps {
   selectedStyle: CitationStyleId;
   onStyleChange: (styleId: CitationStyleId) => void;
   literatures: LiteratureItem[];
+  /** Pre-selected literature IDs when editing an existing citation */
+  initialSelectedIds?: number[];
+  /** True when editing an already-inserted citation node */
+  isEditingExisting?: boolean;
 }
 
 export const CitationPickerModal: React.FC<CitationPickerModalProps> = ({
@@ -29,14 +33,35 @@ export const CitationPickerModal: React.FC<CitationPickerModalProps> = ({
   onInsertBibliography,
   selectedStyle,
   onStyleChange,
-  literatures
+  literatures,
+  initialSelectedIds,
+  isEditingExisting = false,
 }) => {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const isEn = i18n.language?.startsWith('en');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
   const [selectedLitIds, setSelectedLitIds] = useState<number[]>([]);
   const [showStyleMenu, setShowStyleMenu] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
+
+  // Sync initial selection whenever the modal opens (preserve existing citations on edit!)
+  useEffect(() => {
+    if (!isOpen) return;
+    const deduped = Array.isArray(initialSelectedIds)
+      ? Array.from(new Set(initialSelectedIds.filter(id => typeof id === 'number' && !Number.isNaN(id))))
+      : [];
+    setSelectedLitIds(deduped);
+    setSearchQuery('');
+    setSelectedTag('');
+    setShowStyleMenu(false);
+  }, [isOpen, initialSelectedIds]);
+
+  const literatureById = useMemo(() => {
+    const map = new Map<number, LiteratureItem>();
+    literatures.forEach(l => map.set(l.id, l));
+    return map;
+  }, [literatures]);
 
   // Extract all unique keywords from literature
   const allKeywords = useMemo(() => {
@@ -62,9 +87,9 @@ export const CitationPickerModal: React.FC<CitationPickerModalProps> = ({
     return Array.from(set).sort();
   }, [literatures]);
 
-  // Filter literature by search query and tag
+  // Filter literature by search query and tag, and prioritize selected papers at the top
   const filteredLiteratures = useMemo(() => {
-    return literatures.filter(lit => {
+    const matched = literatures.filter(lit => {
       if (selectedTag) {
         let kws: string[] = [];
         if (Array.isArray(lit.keywords)) kws = lit.keywords;
@@ -88,7 +113,24 @@ export const CitationPickerModal: React.FC<CitationPickerModalProps> = ({
 
       return matchTitle || matchAuthors || matchJournal || matchYear || matchDoi || matchProject;
     });
-  }, [literatures, searchQuery, selectedTag]);
+
+    if (selectedLitIds.length === 0) return matched;
+
+    const selectedOrder = new Map<number, number>();
+    selectedLitIds.forEach((id, idx) => selectedOrder.set(id, idx));
+
+    const selectedList: LiteratureItem[] = [];
+    const unselectedList: LiteratureItem[] = [];
+    for (const lit of matched) {
+      if (selectedOrder.has(lit.id)) {
+        selectedList.push(lit);
+      } else {
+        unselectedList.push(lit);
+      }
+    }
+    selectedList.sort((a, b) => (selectedOrder.get(a.id) ?? 0) - (selectedOrder.get(b.id) ?? 0));
+    return [...selectedList, ...unselectedList];
+  }, [literatures, searchQuery, selectedTag, selectedLitIds]);
 
   if (!isOpen) return null;
 
@@ -123,13 +165,23 @@ export const CitationPickerModal: React.FC<CitationPickerModalProps> = ({
             </div>
             <div>
               <h2 className="text-lg font-bold text-gray-100 flex items-center gap-2">
-                <span>{t('citation.pickerTitle', '引用番号の挿入')}</span>
+                <span>
+                  {isEditingExisting
+                    ? isEn
+                      ? 'Edit Citation'
+                      : '引用文献の編集'
+                    : t('citation.pickerTitle', '引用番号の挿入')}
+                </span>
                 <span className="text-xs font-normal px-2 py-0.5 rounded-full bg-indigo-500/20 text-indigo-300 border border-indigo-500/30">
                   {t('citation.autoRenumbering', '番号自動更新・分注対応')}
                 </span>
               </h2>
               <p className="text-xs text-gray-400 mt-0.5">
-                {t('citation.pickerSubtitle', '登録済み文献を検索して本文に引用コードを挿入します。本文中の位置に応じて文献番号が自動連番されます。')}
+                {isEditingExisting
+                  ? isEn
+                    ? 'Current selections are preserved and prioritized at the top. Add or remove papers, then click Update.'
+                    : '元の選択を保持したまま上部に優先表示しています。文献を追加・解除して「更新」を押してください。'
+                  : t('citation.pickerSubtitle', '登録済み文献を検索して本文に引用コードを挿入します。本文中の位置に応じて文献番号が自動連番されます。')}
               </p>
             </div>
           </div>
@@ -264,6 +316,46 @@ export const CitationPickerModal: React.FC<CitationPickerModalProps> = ({
           )}
         </div>
 
+        {/* Selected Papers Summary Strip (always visible even while searching) */}
+        {selectedLitIds.length > 0 && (
+          <div className="px-4 py-2.5 bg-indigo-950/35 border-b border-indigo-500/25 flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] font-semibold text-indigo-300 mr-1 flex items-center gap-1">
+              <Check className="w-3.5 h-3.5 text-emerald-400" />
+              <span>
+                {isEn
+                  ? `Selected (${selectedLitIds.length}):`
+                  : `選択中 (${selectedLitIds.length}件):`}
+              </span>
+            </span>
+            {selectedLitIds.map((id, idx) => {
+              const lit = literatureById.get(id);
+              const shortLabel = lit
+                ? `${getAuthorDateLabel(lit.authors, lit.year)} — ${lit.title.slice(0, 32)}${lit.title.length > 32 ? '…' : ''}`
+                : `#${id}`;
+              return (
+                <span
+                  key={id}
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full bg-indigo-500/25 border border-indigo-400/45 text-[11px] text-indigo-100 max-w-[280px]"
+                  title={lit ? `${lit.title} (${lit.authors})` : `Literature #${id}`}
+                >
+                  <span className="font-mono text-[10px] text-emerald-300 font-bold">
+                    #{idx + 1}
+                  </span>
+                  <span className="truncate">{shortLabel}</span>
+                  <button
+                    type="button"
+                    onClick={() => handleToggleSelect(id)}
+                    className="p-0.5 rounded-full hover:bg-red-500/30 text-indigo-200 hover:text-red-200 transition-colors flex-shrink-0"
+                    title={isEn ? 'Remove from selection' : '選択から外す'}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        )}
+
         {/* Literature List */}
         <div className="flex-1 overflow-y-auto p-4 custom-scrollbar space-y-2.5 bg-[#0d1117]">
           {literatures.length === 0 ? (
@@ -283,7 +375,8 @@ export const CitationPickerModal: React.FC<CitationPickerModalProps> = ({
             </div>
           ) : (
             filteredLiteratures.map((lit, index) => {
-              const isSelected = selectedLitIds.includes(lit.id);
+              const selectedIdx = selectedLitIds.indexOf(lit.id);
+              const isSelected = selectedIdx !== -1;
               const formattedBib = formatBibliographyItem(index + 1, lit, selectedStyle);
               const inTextLabel = currentStyleDef.category === 'author_date'
                 ? `(${getAuthorDateLabel(lit.authors, lit.year)})`
@@ -306,12 +399,20 @@ export const CitationPickerModal: React.FC<CitationPickerModalProps> = ({
                         type="checkbox"
                         checked={isSelected}
                         onChange={() => handleToggleSelect(lit.id)}
-                        className="mt-1 rounded border-white/20 text-indigo-500 focus:ring-indigo-400"
+                        className="mt-1 rounded border-white/20 text-indigo-500 focus:ring-indigo-400 cursor-pointer"
                         title={t('citation.selectCheckbox', 'まとめて挿入用に選択')}
                       />
                       <div className="flex-1 min-w-0">
                         <div className="flex items-baseline gap-2 flex-wrap">
-                          <h4 className="font-semibold text-sm text-gray-100 hover:text-indigo-300 leading-snug">
+                          {isSelected && (
+                            <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-full bg-emerald-500/25 border border-emerald-400/45 text-emerald-200">
+                              {isEn ? `Selected #${selectedIdx + 1}` : `選択中 #${selectedIdx + 1}`}
+                            </span>
+                          )}
+                          <h4
+                            onClick={() => handleToggleSelect(lit.id)}
+                            className="font-semibold text-sm text-gray-100 hover:text-indigo-300 leading-snug cursor-pointer"
+                          >
                             {lit.title}
                           </h4>
                           {lit.year && (
@@ -371,15 +472,48 @@ export const CitationPickerModal: React.FC<CitationPickerModalProps> = ({
                     </div>
 
                     <div className="flex flex-col gap-1.5 flex-shrink-0 items-end">
-                      <button
-                        type="button"
-                        onClick={() => handleSingleInsert(lit.id)}
-                        className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium flex items-center gap-1.5 shadow-sm transition-all"
-                        title={t('citation.insertThisCitation', 'この文献の引用タグ [@lit:{{id}}] をカーソル位置に挿入', { id: lit.id })}
-                      >
-                        <Check className="w-3.5 h-3.5" />
-                        <span>{t('citation.insertCitationBtn', '引用番号の挿入')}</span>
-                      </button>
+                      {isEditingExisting ? (
+                        <button
+                          type="button"
+                          onClick={() => handleToggleSelect(lit.id)}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1.5 shadow-sm transition-all border ${
+                            isSelected
+                              ? 'bg-emerald-600/25 hover:bg-red-500/20 border-emerald-400/50 hover:border-red-400/50 text-emerald-200 hover:text-red-200'
+                              : 'bg-indigo-600 hover:bg-indigo-500 border-indigo-500 text-white'
+                          }`}
+                          title={
+                            isSelected
+                              ? isEn
+                                ? 'Click to remove from this citation'
+                                : 'クリックでこの引用から外す'
+                              : isEn
+                              ? 'Add to this citation'
+                              : 'この引用に追加'
+                          }
+                        >
+                          {isSelected ? (
+                            <>
+                              <Check className="w-3.5 h-3.5" />
+                              <span>{isEn ? 'Selected' : '選択中'}</span>
+                            </>
+                          ) : (
+                            <>
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>{isEn ? 'Add' : '追加選択'}</span>
+                            </>
+                          )}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleSingleInsert(lit.id)}
+                          className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium flex items-center gap-1.5 shadow-sm transition-all"
+                          title={t('citation.insertThisCitation', 'この文献の引用タグ [@lit:{{id}}] をカーソル位置に挿入', { id: lit.id })}
+                        >
+                          <Check className="w-3.5 h-3.5" />
+                          <span>{t('citation.insertCitationBtn', '引用番号の挿入')}</span>
+                        </button>
+                      )}
                       <span className="text-[10px] font-mono text-gray-500">
                         [@lit:{lit.id}]
                       </span>
@@ -418,7 +552,13 @@ export const CitationPickerModal: React.FC<CitationPickerModalProps> = ({
                 className="px-4 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md transition-all"
               >
                 <Check className="w-4 h-4" />
-                <span>{t('citation.insertSelectedGroup', '選択した{{count}}件をまとめて引用挿入', { count: selectedLitIds.length })}</span>
+                <span>
+                  {isEditingExisting
+                    ? isEn
+                      ? `Update citation (${selectedLitIds.length} selected)`
+                      : `選択した${selectedLitIds.length}件で引用を更新`
+                    : t('citation.insertSelectedGroup', '選択した{{count}}件をまとめて引用挿入', { count: selectedLitIds.length })}
+                </span>
               </button>
             )}
           </div>

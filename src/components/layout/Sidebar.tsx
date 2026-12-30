@@ -23,6 +23,7 @@ import {
 } from 'lucide-react';
 import SidebarAlerts from './SidebarAlerts';
 import { LabFlowLogoBadge, useSeasonalEvent } from '../shared/LabFlowLogo';
+import { prefetchRoute } from '../../utils/routePrefetch';
 
 interface SidebarProps {
   collapsed: boolean;
@@ -68,6 +69,8 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
     ? `Search (${isMac ? 'Cmd+K' : 'Ctrl+K'})`
     : `検索 (${isMac ? 'Cmd+K' : 'Ctrl+K'})`;
 
+  const appVersion = import.meta.env.VITE_APP_VERSION || '3.1.0';
+
   return (
     <aside className="sidebar">
       <div className="sidebar-header">
@@ -76,9 +79,13 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
           <span>{t('app.name', 'LabFlow')}</span>
           <span
             className="sidebar-version-pill"
-            title={seasonalEvent.id !== 'default' ? (isEn ? seasonalEvent.greetingEn : seasonalEvent.greetingJa) : undefined}
+            title={
+              seasonalEvent.id !== 'default'
+                ? `${isEn ? seasonalEvent.greetingEn : seasonalEvent.greetingJa} (v${appVersion})`
+                : `LabFlow v${appVersion}`
+            }
           >
-            {seasonalEvent.id !== 'default' ? (isEn ? seasonalEvent.labelEn : seasonalEvent.labelJa) : 'v3.0'}
+            {seasonalEvent.id !== 'default' ? (isEn ? seasonalEvent.labelEn : seasonalEvent.labelJa) : `v${appVersion}`}
           </span>
         </span>
       </div>
@@ -169,6 +176,8 @@ export default function Sidebar({ collapsed, onToggle }: SidebarProps) {
             <NavLink
               key={item.path}
               to={item.path}
+              onMouseEnter={() => prefetchRoute(item.path)}
+              onFocus={() => prefetchRoute(item.path)}
               className={`sidebar-nav-item ${isActive ? 'active' : ''}`}
             >
               <Icon size={20} />

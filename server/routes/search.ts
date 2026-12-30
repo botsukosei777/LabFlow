@@ -688,7 +688,8 @@ router.get('/', (req, res) => {
             subtitle: subtitleParts.join(' · ') || 'Literature',
             snippet: extractSnippet(snippetSource, rawQ, 92) || undefined,
             badge: row.year ? String(row.year) : row.project_name || undefined,
-            route: '/literature',
+            route: `/literature?litId=${row.id}`,
+            meta: { litId: row.id },
           },
         });
       }
@@ -768,25 +769,25 @@ router.get('/', (req, res) => {
       if (categoryFilter !== 'sequence' && categoryFilter !== 'sequences') {
         const dbRows = db
           .prepare(
-            `SELECT id, name, description, category
+            `SELECT id, name, description, category, folder
              FROM custom_databases
-             WHERE user_id = ? AND (name LIKE ? OR description LIKE ? OR category LIKE ?)
+             WHERE user_id = ? AND (name LIKE ? OR description LIKE ? OR category LIKE ? OR COALESCE(folder, '') LIKE ?)
              ORDER BY updated_at DESC
              LIMIT 8`
           )
-          .all(userId, likeParam, likeParam, likeParam) as any[];
+          .all(userId, likeParam, likeParam, likeParam, likeParam) as any[];
 
         for (const d of dbRows) {
           scored.push({
-            score: computeTextScore(d.name || '', d.description || '', qLower),
+            score: computeTextScore(d.name || '', d.description || d.folder || '', qLower),
             item: {
               id: `custom-db-${d.id}`,
               category: 'custom_db',
               title: d.name || `Database #${d.id}`,
-              subtitle: `Custom DB${d.category ? ` · ${d.category}` : ''}`,
+              subtitle: `Custom DB${d.folder ? ` · 📁 ${d.folder}` : ''}${d.category ? ` · ${d.category}` : ''}`,
               snippet: d.description ? extractSnippet(String(d.description), rawQ, 90) : undefined,
-              badge: d.category || 'DB',
-              route: '/inventory',
+              badge: d.folder || d.category || 'DB',
+              route: `/inventory?tab=custom_db&dbId=${d.id}`,
               meta: { databaseId: d.id },
             },
           });
@@ -950,7 +951,7 @@ router.get('/', (req, res) => {
               subtitle: subtitleParts.join(' · '),
               snippet: `${itemSubseqField}: ${buildSequenceSnippet(itemSubseqRaw, itemSubseqHit)}`,
               badge,
-              route: '/inventory',
+              route: `/inventory?tab=custom_db&dbId=${row.database_id}&itemId=${row.id}`,
               meta: {
                 databaseId: row.database_id,
                 itemId: row.id,
@@ -983,7 +984,7 @@ router.get('/', (req, res) => {
               subtitle: subtitleParts.join(' · '),
               snippet: extractSnippet(summaryText, rawQ, 92) || undefined,
               badge: locationLabel || row.db_name || undefined,
-              route: '/inventory',
+              route: `/inventory?tab=custom_db&dbId=${row.database_id}&itemId=${row.id}`,
               meta: {
                 databaseId: row.database_id,
                 itemId: row.id,

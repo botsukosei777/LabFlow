@@ -55,6 +55,7 @@ import { generateManuscriptDocxBlob } from './manuscriptExporters';
 import { getSavedGoogleClientId, uploadDocxToGoogleDrive } from './googleDriveSync';
 import { DbTableInsertModal } from '../shared/DbTableInsertModal';
 import { ManuscriptAiPanel, type AiReviewComment } from './ManuscriptAiPanel';
+import { useUnsavedChangesGuard } from '../shared/UnsavedChangesGuard';
 
 interface NotebookSummary {
   id: number;
@@ -146,6 +147,7 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
   const [figureModalOpen, setFigureModalOpen] = useState(false);
   const [citationPickerOpen, setCitationPickerOpen] = useState(false);
   const [editingCitationPos, setEditingCitationPos] = useState<number | null>(null);
+  const [editingCitationLitIds, setEditingCitationLitIds] = useState<number[]>([]);
   const [citationAssistOpen, setCitationAssistOpen] = useState(false);
   const [exportModalOpen, setExportModalOpen] = useState(false);
   const [showCrossRefMenu, setShowCrossRefMenu] = useState(false);
@@ -434,8 +436,8 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
   }, [literatureMap, citationStyle, addToast, isEn]);
 
   // ─── Save Handler (Ctrl+S & Manual Save) ──────────────────────────────────
-  const handleSave = useCallback(async (createAutoSnapshot = false, silent = false) => {
-    if (!activeId || !editor) return;
+  const handleSave = useCallback(async (createAutoSnapshot = false, silent = false): Promise<boolean> => {
+    if (!activeId || !editor) return true;
     setSaving(true);
     try {
       const latestHtml = editor.getHTML();
@@ -506,12 +508,26 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
         const vers = await api.get<ManuscriptVersion[]>(`/manuscripts/${activeId}/versions`);
         setVersions(vers || []);
       }
+      return true;
     } catch (err: any) {
       addToast('error', err.message || (isEn ? 'Failed to save' : '保存に失敗しました'));
+      return false;
     } finally {
       setSaving(false);
     }
   }, [activeId, editor, title, authors, subtitle, citationStyle, wordLimitConfig, storageType, storagePath, googleDriveFileId, analysis.citedItems, syncToStorageDestination, addToast, isEn]);
+
+  // Warn before leaving page, switching tabs, switching manuscripts, or closing browser tab when unsaved
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: Boolean(activeId && isDirty),
+    onSave: () => handleSave(false, false),
+    itemName: title.trim() || activeMs?.title || (isEn ? 'Manuscript' : '論文原稿'),
+    shouldBlockRoute: useCallback(
+      ({ currentLocation, nextLocation }: { currentLocation: { pathname: string }; nextLocation: { pathname: string } }) =>
+        currentLocation.pathname !== nextLocation.pathname,
+      []
+    ),
+  });
 
   const handleApplyStorageSettings = async (config: {
     storage_type: ManuscriptStorageType;
@@ -580,12 +596,12 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
 
   // Periodic auto-save backup every 2 minutes when dirty
   useEffect(() => {
-    if (!activeId || !isDirty) return;
+    if (!activeId || !isDirty || unsavedGuard.isOpen) return;
     const timer = setTimeout(() => {
       handleSave(true, true);
     }, 120000);
     return () => clearTimeout(timer);
-  }, [activeId, isDirty, handleSave]);
+  }, [activeId, isDirty, unsavedGuard.isOpen, handleSave]);
 
   // ─── CRUD: Create / Delete Manuscript ─────────────────────────────────────
   const handleCreateManuscript = async (payload: {
@@ -764,6 +780,8 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
       const tr = editor.state.tr.setNodeMarkup(editingCitationPos, undefined, { litIds: litIdsStr });
       editor.view.dispatch(tr);
       setEditingCitationPos(null);
+      setEditingCitationLitIds([]);
+      setIsDirty(true);
       addToast('info', isEn ? 'Citation updated' : '引用文献を更新しました');
     } else {
       editor
@@ -1029,8 +1047,9 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
       citationStyle,
       figureMap: analysis.figureMap,
       equationMap: analysis.equationMap,
-      onClickCitation: (_litIds: number[], pos: number) => {
+      onClickCitation: (litIds: number[], pos: number) => {
         setEditingCitationPos(pos);
+        setEditingCitationLitIds(litIds);
         setCitationPickerOpen(true);
       },
       onOpenLitPdf: handleOpenLitPdfInSplit,
@@ -1488,7 +1507,10 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
                     filteredManuscripts.map(ms => (
                       <div
                         key={ms.id}
-                        onClick={() => setActiveId(ms.id)}
+                        onClick={() => {
+                          if (ms.id === activeId) return;
+                          unsavedGuard.confirmAction(() => setActiveId(ms.id));
+                        }}
                         className={`p-2.5 rounded-xl border cursor-pointer transition-all group ${
                           activeId === ms.id
                             ? 'bg-indigo-500/15 border-indigo-500/50 shadow-sm'
@@ -2357,6 +2379,7 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
                     type="button"
                     onClick={() => {
                       setEditingCitationPos(null);
+                      setEditingCitationLitIds([]);
                       setCitationPickerOpen(true);
                     }}
                     className="px-2 py-1 rounded bg-indigo-500/20 hover:bg-indigo-500/30 border border-indigo-400/40 text-indigo-200 font-semibold flex items-center gap-1"
@@ -2877,6 +2900,7 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
                     type="button"
                     onClick={() => {
                       setEditingCitationPos(null);
+                      setEditingCitationLitIds([]);
                       setCitationPickerOpen(true);
                     }}
                     className="w-full py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold flex items-center justify-center gap-1.5"
@@ -3206,6 +3230,7 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
         onClose={() => {
           setCitationPickerOpen(false);
           setEditingCitationPos(null);
+          setEditingCitationLitIds([]);
         }}
         onInsertCitation={handleInsertCitations}
         selectedStyle={citationStyle}
@@ -3214,7 +3239,11 @@ export const ManuscriptStudio: React.FC<ManuscriptStudioProps> = ({
           setIsDirty(true);
         }}
         literatures={literatures}
+        initialSelectedIds={editingCitationLitIds}
+        isEditingExisting={editingCitationPos !== null}
       />
+
+      {unsavedGuard.modal}
     </div>
   );
 };

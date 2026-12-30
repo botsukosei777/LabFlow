@@ -67,6 +67,8 @@ export interface CustomDb {
   name: string;
   description: string;
   category: string;
+  folder?: string;
+  is_pinned?: boolean;
   columns: ColumnDef[];
   filter_presets?: FilterPreset[];
   box_config?: Partial<BoxLayoutConfig>;

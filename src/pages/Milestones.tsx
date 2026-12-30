@@ -181,6 +181,89 @@ export default function Milestones() {
     id: number;
     position: 'before' | 'after';
   } | null>(null);
+  const [justDroppedKey, setJustDroppedKey] = useState<string | null>(null);
+
+  // Build an elevated, high-contrast custom HTML5 drag preview (padded so shadow & slight lift tilt aren't clipped)
+  const attachElevatedDragGhost = (
+    e: React.DragEvent<HTMLElement>,
+    opts: { title: string; tierLabel: string; accent: string; isSubtask?: boolean }
+  ) => {
+    try {
+      const sourceWidth = Math.max(210, Math.min(310, e.currentTarget.getBoundingClientRect().width || 250));
+      const pad = 28;
+      const wrapper = document.createElement('div');
+      wrapper.style.position = 'fixed';
+      wrapper.style.top = '-9999px';
+      wrapper.style.left = '-9999px';
+      wrapper.style.padding = `${pad}px`;
+      wrapper.style.pointerEvents = 'none';
+      wrapper.style.zIndex = '99999';
+
+      const rootStyles = getComputedStyle(document.documentElement);
+      const surfaceBg = rootStyles.getPropertyValue('--bg-surface').trim() || '#182235';
+      const primaryText = rootStyles.getPropertyValue('--text-primary').trim() || '#F8FAFC';
+
+      const card = document.createElement('div');
+      card.style.width = `${sourceWidth}px`;
+      card.style.display = 'flex';
+      card.style.alignItems = 'center';
+      card.style.gap = '8px';
+      card.style.padding = '10px 12px';
+      card.style.borderRadius = '10px';
+      card.style.background = surfaceBg;
+      card.style.color = primaryText;
+      card.style.border = `1.5px solid ${opts.accent}`;
+      card.style.borderLeft = `4px solid ${opts.accent}`;
+      card.style.transform = 'rotate(-1.2deg) scale(1.03)';
+      card.style.boxShadow = `0 22px 44px -8px rgba(0, 0, 0, 0.62), 0 8px 20px -4px ${opts.accent}66, 0 0 0 1px ${opts.accent}88`;
+      card.style.fontFamily = 'inherit';
+
+      const grip = document.createElement('span');
+      grip.textContent = '⋮⋮';
+      grip.style.color = opts.accent;
+      grip.style.fontWeight = '700';
+      grip.style.fontSize = '13px';
+      grip.style.lineHeight = '1';
+      grip.style.flexShrink = '0';
+
+      const titleEl = document.createElement('span');
+      titleEl.textContent = opts.title;
+      titleEl.style.flex = '1';
+      titleEl.style.minWidth = '0';
+      titleEl.style.fontSize = '12.5px';
+      titleEl.style.fontWeight = '600';
+      titleEl.style.lineHeight = '1.35';
+      titleEl.style.overflow = 'hidden';
+      titleEl.style.display = '-webkit-box';
+      titleEl.style.webkitLineClamp = '2';
+      titleEl.style.webkitBoxOrient = 'vertical';
+
+      const badge = document.createElement('span');
+      badge.textContent = opts.isSubtask ? `SUB · ${opts.tierLabel}` : opts.tierLabel;
+      badge.style.fontSize = '9.5px';
+      badge.style.fontWeight = '700';
+      badge.style.padding = '2px 6px';
+      badge.style.borderRadius = '999px';
+      badge.style.background = `${opts.accent}30`;
+      badge.style.color = opts.accent;
+      badge.style.border = `1px solid ${opts.accent}70`;
+      badge.style.flexShrink = '0';
+      badge.style.whiteSpace = 'nowrap';
+
+      card.appendChild(grip);
+      card.appendChild(titleEl);
+      card.appendChild(badge);
+      wrapper.appendChild(card);
+      document.body.appendChild(wrapper);
+
+      e.dataTransfer.setDragImage(wrapper, pad + 26, pad + 20);
+      requestAnimationFrame(() => {
+        if (wrapper.parentNode) wrapper.parentNode.removeChild(wrapper);
+      });
+    } catch {
+      // Fallback safely to native browser drag preview
+    }
+  };
 
   const toggleTreeBlockExpand = (key: string) => {
     setExpandedTreeKeys(prev => {
@@ -378,7 +461,23 @@ export default function Milestones() {
   };
 
   // Priority Change Handlers with optimistic updates
+  const getPriorityMoveToastKey = (fromTier: PriorityTier | undefined, toTier: PriorityTier) => {
+    const fromIdx = PRIORITY_ORDER.indexOf(fromTier || 'NEXT');
+    const toIdx = PRIORITY_ORDER.indexOf(toTier);
+    return toIdx > fromIdx ? 'milestones.demotedTo' : 'milestones.promotedTo';
+  };
+
   const handleItemPriorityChange = async (itemId: number, newPriority: PriorityTier, itemName?: string) => {
+    let prevPriority: PriorityTier = 'NEXT';
+    for (const ms of milestones) {
+      const found = ms.items?.find(it => it.id === itemId);
+      if (found) {
+        prevPriority = (found.priority || 'NEXT') as PriorityTier;
+        break;
+      }
+    }
+    if (prevPriority === newPriority) return;
+
     setMilestones(prev => prev.map(ms => ({
       ...ms,
       items: ms.items?.map(it => it.id === itemId ? { ...it, priority: newPriority } : it)
@@ -386,7 +485,7 @@ export default function Milestones() {
     try {
       await api.put(`/milestones/items/${itemId}/priority`, { priority: newPriority });
       if (itemName) {
-        addToast('info', t('milestones.promotedTo', { name: itemName, tier: newPriority }));
+        addToast('info', t(getPriorityMoveToastKey(prevPriority, newPriority), { name: itemName, tier: newPriority }));
       }
     } catch (e) {
       addToast('error', t('common.errorOccurred'));
@@ -395,6 +494,18 @@ export default function Milestones() {
   };
 
   const handleSubItemPriorityChange = async (subItemId: number, newPriority: PriorityTier, subItemName?: string) => {
+    let prevPriority: PriorityTier = 'NEXT';
+    outer: for (const ms of milestones) {
+      for (const it of ms.items || []) {
+        const found = it.sub_items?.find(sub => sub.id === subItemId);
+        if (found) {
+          prevPriority = (found.priority || 'NEXT') as PriorityTier;
+          break outer;
+        }
+      }
+    }
+    if (prevPriority === newPriority) return;
+
     setMilestones(prev => prev.map(ms => ({
       ...ms,
       items: ms.items?.map(it => ({
@@ -405,7 +516,7 @@ export default function Milestones() {
     try {
       await api.put(`/milestones/subitems/${subItemId}/priority`, { priority: newPriority });
       if (subItemName) {
-        addToast('info', t('milestones.promotedTo', { name: subItemName, tier: newPriority }));
+        addToast('info', t(getPriorityMoveToastKey(prevPriority, newPriority), { name: subItemName, tier: newPriority }));
       }
     } catch (e) {
       addToast('error', t('common.errorOccurred'));
@@ -413,61 +524,126 @@ export default function Milestones() {
     }
   };
 
-  // Completion toggles
+  // Completion toggles (Optimistic UI for < 400ms Doherty Threshold responsiveness)
   const toggleItemComplete = async (item: MilestoneItem) => {
+    const nextCompleted = !item.is_completed;
+    const nextCount =
+      item.data_type === 'quantitative'
+        ? (item.is_completed ? 0 : item.target_count)
+        : item.current_count;
+
+    setMilestones(prev =>
+      prev.map(ms => ({
+        ...ms,
+        items: ms.items?.map(it =>
+          it.id === item.id ? { ...it, is_completed: nextCompleted, current_count: nextCount } : it
+        ),
+      }))
+    );
+
     try {
       await api.put(`/milestones/items/${item.id}`, {
         ...item,
-        is_completed: !item.is_completed,
-        current_count: item.data_type === 'quantitative' ? (item.is_completed ? 0 : item.target_count) : item.current_count
+        is_completed: nextCompleted,
+        current_count: nextCount,
       });
-      fetchMilestones();
     } catch (e) {
       addToast('error', t('common.errorOccurred'));
+      fetchMilestones();
     }
   };
 
   const updateItemCount = async (item: MilestoneItem, newCount: number) => {
+    const isCompleted = item.target_count > 0 ? newCount >= item.target_count : item.is_completed;
+
+    setMilestones(prev =>
+      prev.map(ms => ({
+        ...ms,
+        items: ms.items?.map(it =>
+          it.id === item.id ? { ...it, current_count: newCount, is_completed: isCompleted } : it
+        ),
+      }))
+    );
+
     try {
-      const isCompleted = item.target_count > 0 ? newCount >= item.target_count : item.is_completed;
       await api.put(`/milestones/items/${item.id}`, { ...item, current_count: newCount, is_completed: isCompleted });
-      fetchMilestones();
     } catch (e) {
       addToast('error', t('common.errorOccurred'));
+      fetchMilestones();
     }
   };
 
   const toggleSubItemComplete = async (sub: MilestoneSubItem) => {
+    const nextCompleted = !sub.is_completed;
+    const nextCount =
+      sub.data_type === 'quantitative'
+        ? (sub.is_completed ? 0 : sub.target_count)
+        : sub.current_count;
+
+    setMilestones(prev =>
+      prev.map(ms => ({
+        ...ms,
+        items: ms.items?.map(it => ({
+          ...it,
+          sub_items: it.sub_items?.map(s =>
+            s.id === sub.id ? { ...s, is_completed: nextCompleted, current_count: nextCount } : s
+          ),
+        })),
+      }))
+    );
+
     try {
       await api.put(`/milestones/subitems/${sub.id}`, {
         name: sub.name,
-        is_completed: !sub.is_completed,
-        current_count: sub.data_type === 'quantitative' ? (sub.is_completed ? 0 : sub.target_count) : sub.current_count,
-        priority: sub.priority
+        is_completed: nextCompleted,
+        current_count: nextCount,
+        priority: sub.priority,
       });
-      fetchMilestones();
     } catch (e) {
       addToast('error', t('common.errorOccurred'));
+      fetchMilestones();
     }
   };
 
   const updateSubItemCount = async (sub: MilestoneSubItem, newCount: number) => {
+    const isCompleted = sub.target_count > 0 ? newCount >= sub.target_count : sub.is_completed;
+
+    setMilestones(prev =>
+      prev.map(ms => ({
+        ...ms,
+        items: ms.items?.map(it => ({
+          ...it,
+          sub_items: it.sub_items?.map(s =>
+            s.id === sub.id ? { ...s, current_count: newCount, is_completed: isCompleted } : s
+          ),
+        })),
+      }))
+    );
+
     try {
-      const isCompleted = sub.target_count > 0 ? newCount >= sub.target_count : sub.is_completed;
       await api.put(`/milestones/subitems/${sub.id}`, { ...sub, current_count: newCount, is_completed: isCompleted });
-      fetchMilestones();
     } catch (e) {
       addToast('error', t('common.errorOccurred'));
+      fetchMilestones();
     }
   };
 
   const deleteSubItem = async (subItemId: number) => {
     if (window.confirm(t('common.confirmDelete'))) {
+      setMilestones(prev =>
+        prev.map(ms => ({
+          ...ms,
+          items: ms.items?.map(it => ({
+            ...it,
+            sub_items: it.sub_items?.filter(s => s.id !== subItemId),
+          })),
+        }))
+      );
       try {
         await api.delete(`/milestones/subitems/${subItemId}`);
-        fetchMilestones();
       } catch (e) {
         addToast('error', t('common.errorOccurred'));
+        fetchMilestones();
       }
     }
   };
@@ -663,7 +839,7 @@ export default function Milestones() {
       }));
       const updateMap = new Map(updates.map(u => [u.id, u]));
 
-      // Optimistic state update
+      // Optimistic state update + landing settle feedback
       setMilestones(prev =>
         prev.map(ms => ({
           ...ms,
@@ -673,11 +849,19 @@ export default function Milestones() {
           }),
         }))
       );
+      setJustDroppedKey(`item-${dragging.id}`);
+      window.setTimeout(() => setJustDroppedKey(prev => (prev === `item-${dragging.id}` ? null : prev)), 320);
 
       try {
         await api.put('/milestones/reorder', { items: updates });
         if (dragging.sourceTier !== targetTier) {
-          addToast('info', t('milestones.promotedTo', { name: dragging.name, tier: targetTier }));
+          addToast(
+            'info',
+            t(getPriorityMoveToastKey(dragging.sourceTier, targetTier), {
+              name: dragging.name,
+              tier: targetTier,
+            })
+          );
         }
       } catch (e) {
         addToast('error', t('common.errorOccurred'));
@@ -709,7 +893,7 @@ export default function Milestones() {
       }));
       const updateMap = new Map(updates.map(u => [u.id, u]));
 
-      // Optimistic state update
+      // Optimistic state update + landing settle feedback
       setMilestones(prev =>
         prev.map(ms => ({
           ...ms,
@@ -722,11 +906,19 @@ export default function Milestones() {
           })),
         }))
       );
+      setJustDroppedKey(`sub-${dragging.id}`);
+      window.setTimeout(() => setJustDroppedKey(prev => (prev === `sub-${dragging.id}` ? null : prev)), 320);
 
       try {
         await api.put('/milestones/reorder', { subitems: updates });
         if (dragging.sourceTier !== targetTier) {
-          addToast('info', t('milestones.promotedTo', { name: dragging.name, tier: targetTier }));
+          addToast(
+            'info',
+            t(getPriorityMoveToastKey(dragging.sourceTier, targetTier), {
+              name: dragging.name,
+              tier: targetTier,
+            })
+          );
         }
       } catch (e) {
         addToast('error', t('common.errorOccurred'));
@@ -1142,6 +1334,25 @@ export default function Milestones() {
             </div>
 
             {/* 4-Tier Matrix Grid */}
+            {loading && milestones.length === 0 ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start" aria-busy="true">
+                {PRIORITY_ORDER.map(tier => {
+                  const cfg = PRIORITY_CONFIG[tier];
+                  return (
+                    <div
+                      key={`skeleton-${tier}`}
+                      className="rounded-xl border overflow-hidden bg-[#111827]/70 p-3 space-y-2.5"
+                      style={{ borderColor: cfg.borderColor, borderTop: `4px solid ${cfg.accent}` }}
+                    >
+                      <div className="skeleton h-8 w-36" />
+                      <div className="skeleton h-10 w-full" />
+                      <div className="skeleton h-10 w-full" />
+                      <div className="skeleton h-10 w-5/6" />
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
               {PRIORITY_ORDER.map(tier => {
                 const cfg = PRIORITY_CONFIG[tier];
@@ -1173,12 +1384,14 @@ export default function Milestones() {
                       handleTreeDrop(tier);
                     }}
                     className={`flex flex-col rounded-xl border transition-all shadow-md overflow-hidden bg-[#111827]/70 backdrop-blur-md ${
-                      isColumnDragOver ? 'ring-2 scale-[1.01]' : ''
+                      isColumnDragOver ? 'priority-column-dragover ring-2' : ''
                     }`}
                     style={{
                       borderColor: isColumnDragOver ? cfg.accent : cfg.borderColor,
                       borderTop: `4px solid ${cfg.accent}`,
-                      boxShadow: isColumnDragOver ? `0 0 0 2px ${cfg.accent}55` : undefined,
+                      boxShadow: isColumnDragOver
+                        ? `0 18px 36px -10px rgba(0, 0, 0, 0.55), 0 0 0 2px ${cfg.accent}80, 0 0 24px -4px ${cfg.accent}44`
+                        : undefined,
                     }}
                   >
                     {/* Tier Column Header */}
@@ -1290,6 +1503,7 @@ export default function Milestones() {
                             const blockKey = `item-${item.id}`;
                             const isExpanded = expandedTreeKeys.has(blockKey);
                             const isDraggingThis = draggedBlock?.type === 'item' && draggedBlock.id === item.id;
+                            const isLanded = justDroppedKey === blockKey;
                             const isTargetBefore =
                               dragOverTarget?.type === 'item' &&
                               dragOverTarget.id === item.id &&
@@ -1308,6 +1522,11 @@ export default function Milestones() {
                                 onDragStart={(e) => {
                                   e.dataTransfer.effectAllowed = 'move';
                                   e.dataTransfer.setData('text/plain', `item:${item.id}`);
+                                  attachElevatedDragGhost(e, {
+                                    title: item.name,
+                                    tierLabel: cfg.label,
+                                    accent: cfg.accent,
+                                  });
                                   setDraggedBlock({
                                     type: 'item',
                                     id: item.id,
@@ -1345,29 +1564,43 @@ export default function Milestones() {
                                   setDragOverTier(null);
                                   setDragOverTarget(null);
                                 }}
-                                className={`relative rounded-lg border transition-all ${
+                                className={`group/block priority-block relative rounded-lg border ${
                                   isDraggingThis
-                                    ? 'opacity-40 scale-[0.98] border-dashed'
+                                    ? 'priority-block-dragging bg-white/[0.02]'
                                     : isExpanded
-                                    ? 'bg-white/[0.06] border-white/20 shadow-md'
-                                    : 'bg-white/[0.03] hover:bg-white/[0.07] border-white/10 hover:border-white/20'
-                                } ${item.is_completed && !isExpanded ? 'opacity-60' : ''}`}
+                                    ? 'bg-white/[0.07] border-white/25 shadow-lg'
+                                    : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/12 hover:border-white/25'
+                                } ${isLanded ? 'priority-block-landed' : ''} ${
+                                  item.is_completed && !isExpanded ? 'opacity-60' : ''
+                                }`}
+                                style={{
+                                  ['--block-accent' as any]: cfg.accent,
+                                  ['--land-accent' as any]: cfg.accent,
+                                  borderLeft: `3px solid ${isDraggingThis ? `${cfg.accent}88` : cfg.accent}`,
+                                  borderColor: isDraggingThis ? `${cfg.accent}99` : undefined,
+                                }}
                               >
-                                {/* Drop insertion indicator line */}
+                                {/* Glowing Drop Insertion Rail */}
                                 {isTargetBefore && (
                                   <div
-                                    className="absolute -top-1.5 left-1 right-1 h-0.5 rounded-full pointer-events-none z-10"
-                                    style={{ backgroundColor: cfg.accent }}
+                                    className="priority-drop-rail -top-2"
+                                    style={{
+                                      backgroundColor: cfg.accent,
+                                      boxShadow: `0 0 10px ${cfg.accent}, 0 0 3px #ffffff`,
+                                    }}
                                   />
                                 )}
                                 {isTargetAfter && (
                                   <div
-                                    className="absolute -bottom-1.5 left-1 right-1 h-0.5 rounded-full pointer-events-none z-10"
-                                    style={{ backgroundColor: cfg.accent }}
+                                    className="priority-drop-rail -bottom-2"
+                                    style={{
+                                      backgroundColor: cfg.accent,
+                                      boxShadow: `0 0 10px ${cfg.accent}, 0 0 3px #ffffff`,
+                                    }}
                                   />
                                 )}
 
-                                {/* Compact Block Header: Title Only (+ subtle drag grip & expand chevron) */}
+                                {/* Compact Block Header: Title Only (+ tactile drag grip & expand chevron) */}
                                 <div
                                   role="button"
                                   tabIndex={0}
@@ -1382,8 +1615,8 @@ export default function Milestones() {
                                   title={isEn ? 'Click to view details / Drag to reorder or change priority' : 'クリックで詳細を表示 / ドラッグで優先度を入れ替え'}
                                 >
                                   <GripVertical
-                                    size={13}
-                                    className="text-gray-500 flex-shrink-0 opacity-60 hover:opacity-100"
+                                    size={14}
+                                    className="text-gray-500 flex-shrink-0 opacity-60 group-hover/block:opacity-100 group-hover/block:text-white transition-all"
                                   />
                                   <span
                                     className={`flex-1 min-w-0 text-xs font-medium leading-snug break-words ${
@@ -1645,6 +1878,7 @@ export default function Milestones() {
                                 const subKey = `sub-${sub.id}`;
                                 const isSubExpanded = expandedTreeKeys.has(subKey);
                                 const isDraggingSub = draggedBlock?.type === 'subitem' && draggedBlock.id === sub.id;
+                                const isSubLanded = justDroppedKey === subKey;
                                 const isSubTargetBefore =
                                   dragOverTarget?.type === 'subitem' &&
                                   dragOverTarget.id === sub.id &&
@@ -1663,6 +1897,12 @@ export default function Milestones() {
                                     onDragStart={(e) => {
                                       e.dataTransfer.effectAllowed = 'move';
                                       e.dataTransfer.setData('text/plain', `subitem:${sub.id}`);
+                                      attachElevatedDragGhost(e, {
+                                        title: sub.name,
+                                        tierLabel: cfg.label,
+                                        accent: '#F59E0B',
+                                        isSubtask: true,
+                                      });
                                       setDraggedBlock({
                                         type: 'subitem',
                                         id: sub.id,
@@ -1700,24 +1940,37 @@ export default function Milestones() {
                                       setDragOverTier(null);
                                       setDragOverTarget(null);
                                     }}
-                                    className={`relative rounded-lg border transition-all ${
+                                    className={`group/block priority-block relative rounded-lg border ${
                                       isDraggingSub
-                                        ? 'opacity-40 scale-[0.98] border-dashed border-amber-400/40'
+                                        ? 'priority-block-dragging border-amber-400/60 bg-amber-500/5'
                                         : isSubExpanded
-                                        ? 'border-amber-500/35 bg-amber-500/10'
-                                        : 'border-amber-500/20 bg-amber-500/5 hover:bg-amber-500/10'
-                                    } ${sub.is_completed && !isSubExpanded ? 'opacity-60' : ''}`}
+                                        ? 'border-amber-500/45 bg-amber-500/12 shadow-lg'
+                                        : 'border-amber-500/25 bg-amber-500/[0.07] hover:bg-amber-500/12 hover:border-amber-400/45'
+                                    } ${isSubLanded ? 'priority-block-landed' : ''} ${
+                                      sub.is_completed && !isSubExpanded ? 'opacity-60' : ''
+                                    }`}
+                                    style={{
+                                      ['--block-accent' as any]: '#F59E0B',
+                                      ['--land-accent' as any]: '#F59E0B',
+                                      borderLeft: '3px solid #F59E0B',
+                                    }}
                                   >
                                     {isSubTargetBefore && (
                                       <div
-                                        className="absolute -top-1.5 left-1 right-1 h-0.5 rounded-full pointer-events-none z-10"
-                                        style={{ backgroundColor: cfg.accent }}
+                                        className="priority-drop-rail -top-2"
+                                        style={{
+                                          backgroundColor: cfg.accent,
+                                          boxShadow: `0 0 10px ${cfg.accent}, 0 0 3px #ffffff`,
+                                        }}
                                       />
                                     )}
                                     {isSubTargetAfter && (
                                       <div
-                                        className="absolute -bottom-1.5 left-1 right-1 h-0.5 rounded-full pointer-events-none z-10"
-                                        style={{ backgroundColor: cfg.accent }}
+                                        className="priority-drop-rail -bottom-2"
+                                        style={{
+                                          backgroundColor: cfg.accent,
+                                          boxShadow: `0 0 10px ${cfg.accent}, 0 0 3px #ffffff`,
+                                        }}
                                       />
                                     )}
 
@@ -1735,8 +1988,8 @@ export default function Milestones() {
                                       title={isEn ? 'Click to view details / Drag to reorder or change priority' : 'クリックで詳細を表示 / ドラッグで優先度を入れ替え'}
                                     >
                                       <GripVertical
-                                        size={13}
-                                        className="text-amber-400/70 flex-shrink-0"
+                                        size={14}
+                                        className="text-amber-400/75 group-hover/block:text-amber-300 flex-shrink-0 transition-colors"
                                       />
                                       <span
                                         className={`flex-1 min-w-0 text-xs font-medium leading-snug break-words ${
@@ -1836,6 +2089,7 @@ export default function Milestones() {
                 );
               })}
             </div>
+            )}
           </div>
         )}
 

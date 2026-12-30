@@ -1,11 +1,13 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, useContext } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import * as XLSX from 'xlsx';
 import {
   Database as DatabaseIcon, Plus, Search, Trash2, Download, Upload,
   Check, X, Save, Undo2, Redo2, ArrowUp, ArrowDown, Copy,
   Sparkles, AlertTriangle, Grid3X3, FileSpreadsheet, ChevronDown,
-  Columns, Rows, Settings2, ArrowLeft, ArrowRight, Minus, Dna
+  Columns, Rows, Settings2, ArrowLeft, ArrowRight, Minus, Dna,
+  Pin, Folder, PanelLeftOpen, SlidersHorizontal
 } from 'lucide-react';
 import { api } from '../../api/client';
 import { ToastContext } from '../../App';
@@ -27,6 +29,17 @@ import {
   resolveBoxLayoutConfig,
 } from './customDbTypes';
 import { FreezerBoxView, type FreezerBoxRowItem } from './FreezerBoxView';
+import { CustomDbOrganizerSidebar } from './CustomDbOrganizerSidebar';
+import { useUnsavedChangesGuard } from '../shared/UnsavedChangesGuard';
+import {
+  type NumericToken,
+  type FillMode,
+  isIsoDateString,
+  extractNumericTokens,
+  generateFilledString,
+  coerceFilledValueForColumn,
+  buildFillPreviewSamples,
+} from './spreadsheetFillUtils';
 
 // Re-export for backwards compatibility
 export {
@@ -56,6 +69,28 @@ interface ContextMenuState {
   kind: 'col' | 'row' | 'cell';
   colIdx: number;
   rowIdx: number;
+}
+
+interface FillDragState {
+  startRowIdx: number;
+  startColIdx: number;
+  endRowIdx: number;
+  endColIdx: number;
+}
+
+interface FillOptionsMenuState {
+  x: number;
+  y: number;
+  sourceRowIdx: number;
+  sourceColIdx: number;
+  targetCells: Array<{ rowIdx: number; colIdx: number }>;
+  rawSourceValue: any;
+  sourceText: string;
+  sourceColType: ColumnCategory;
+  tokens: NumericToken[];
+  isIsoDate: boolean;
+  step: number;
+  keepZeroPad: boolean;
 }
 
 const MIN_VISIBLE_ROWS = 50;
@@ -190,6 +225,7 @@ export const CustomDatabaseManager: React.FC = () => {
   const { i18n } = useTranslation();
   const isEn = i18n.language?.startsWith('en');
   const { addToast } = useContext(ToastContext);
+  const [searchParams, setSearchParams] = useSearchParams();
 
   const getCategoryLabel = useCallback(
     (cat: ColumnCategory) => (isEn ? COLUMN_CATEGORY_LABEL_EN[cat] : COLUMN_CATEGORY_META[cat].label),
@@ -201,6 +237,36 @@ export const CustomDatabaseManager: React.FC = () => {
   const [activeDbId, setActiveDbId] = useState<number | null>(null);
   const [loading, setLoading] = useState(false);
   const [sheetLoading, setSheetLoading] = useState(false);
+
+  // Search-centered Database Organizer UI state
+  const [organizerOpen, setOrganizerOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('labflow_custom_db_organizer_open') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [tabFilterQuery, setTabFilterQuery] = useState('');
+  const [organizeModalDb, setOrganizeModalDb] = useState<CustomDb | null>(null);
+  const [orgName, setOrgName] = useState('');
+  const [orgFolder, setOrgFolder] = useState('');
+  const [orgDescription, setOrgDescription] = useState('');
+  const [orgPinned, setOrgPinned] = useState(false);
+  const [orgViewMode, setOrgViewMode] = useState<'sheet' | 'box'>('sheet');
+  const [orgSaving, setOrgSaving] = useState(false);
+  const pendingJumpItemIdRef = useRef<number | null>(null);
+
+  const toggleOrganizerOpen = useCallback((next?: boolean) => {
+    setOrganizerOpen(prev => {
+      const val = typeof next === 'boolean' ? next : !prev;
+      try {
+        localStorage.setItem('labflow_custom_db_organizer_open', String(val));
+      } catch {
+        // Ignore storage errors
+      }
+      return val;
+    });
+  }, []);
 
   // Live Spreadsheet & Box Map State
   const [viewMode, setViewMode] = useState<'sheet' | 'box'>('sheet');
@@ -227,6 +293,12 @@ export const CustomDatabaseManager: React.FC = () => {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [optionEditColIdx, setOptionEditColIdx] = useState<number | null>(null);
   const [optionEditText, setOptionEditText] = useState('');
+
+  // Excel-like Drag-Fill Handle & Auto-Fill Series Menu
+  const [fillDrag, setFillDrag] = useState<FillDragState | null>(null);
+  const fillDragRef = useRef<FillDragState | null>(null);
+  fillDragRef.current = fillDrag;
+  const [fillOptionsMenu, setFillOptionsMenu] = useState<FillOptionsMenuState | null>(null);
 
   // Create Sheet / Excel Import UI
   const [createMenuOpen, setCreateMenuOpen] = useState(false);
@@ -287,11 +359,29 @@ export const CustomDatabaseManager: React.FC = () => {
     setLoading(true);
     try {
       const list = await api.get<CustomDb[]>('/custom-databases');
-      setDatabases(list || []);
-      if (selectId) {
+      const safeList = list || [];
+      setDatabases(safeList);
+
+      // Auto-open organizer sidebar once user has 4+ databases (only if they haven't explicitly set a preference)
+      try {
+        if (safeList.length >= 4 && localStorage.getItem('labflow_custom_db_organizer_open') === null) {
+          setOrganizerOpen(true);
+        }
+      } catch {
+        // Ignore storage errors
+      }
+
+      const urlDbId = Number(searchParams.get('dbId'));
+      const urlItemId = Number(searchParams.get('itemId'));
+      if (!selectId && Number.isInteger(urlDbId) && urlDbId > 0 && safeList.some(d => d.id === urlDbId)) {
+        if (Number.isInteger(urlItemId) && urlItemId > 0) {
+          pendingJumpItemIdRef.current = urlItemId;
+        }
+        setActiveDbId(urlDbId);
+      } else if (selectId) {
         setActiveDbId(selectId);
-      } else if (!activeDbId && list && list.length > 0) {
-        setActiveDbId(list[0]!.id);
+      } else if (!activeDbId && safeList.length > 0) {
+        setActiveDbId(safeList[0]!.id);
       }
     } catch (err: any) {
       console.error('Failed to load custom databases:', err);
@@ -299,11 +389,56 @@ export const CustomDatabaseManager: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [activeDbId, addToast, isEn]);
+  }, [activeDbId, addToast, isEn, searchParams]);
 
   useEffect(() => {
     fetchDatabases();
   }, []);
+
+  // Deep-link watcher when navigating via Ctrl+K (?tab=custom_db&dbId=...&itemId=...)
+  const urlDbIdParam = searchParams.get('dbId');
+  const urlItemIdParam = searchParams.get('itemId');
+  useEffect(() => {
+    if (!urlDbIdParam || databases.length === 0) return;
+    const targetDbId = Number(urlDbIdParam);
+    const targetItemId = urlItemIdParam ? Number(urlItemIdParam) : null;
+    if (Number.isInteger(targetDbId) && targetDbId > 0 && databases.some(d => d.id === targetDbId)) {
+      if (targetItemId && Number.isInteger(targetItemId) && targetItemId > 0) {
+        pendingJumpItemIdRef.current = targetItemId;
+      }
+      if (activeDbId !== targetDbId) {
+        setActiveDbId(targetDbId);
+      } else if (targetItemId) {
+        // Already on target DB: jump straight to row
+        const matchRow = rows.find(r => r.id === targetItemId);
+        if (matchRow) {
+          pendingJumpItemIdRef.current = null;
+          setViewMode('sheet');
+          setSortConfig(null);
+          setSearchQuery('');
+          const idx = rows.findIndex(r => r.id === targetItemId);
+          if (idx >= 0) {
+            setSelectedCell({ rowIdx: idx, colIdx: 0 });
+            setTimeout(() => {
+              const trEl = gridContainerRef.current?.querySelector(
+                `tr[data-row-uid="${matchRow.rowUid}"]`
+              ) as HTMLElement | null;
+              trEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }, 60);
+          }
+        }
+      }
+      setSearchParams(
+        prev => {
+          const next = new URLSearchParams(prev);
+          next.delete('dbId');
+          next.delete('itemId');
+          return next;
+        },
+        { replace: true }
+      );
+    }
+  }, [urlDbIdParam, urlItemIdParam, databases, activeDbId, rows, setSearchParams]);
 
   const loadSheet = useCallback(async (dbObj: CustomDb) => {
     setSheetLoading(true);
@@ -318,18 +453,36 @@ export const CustomDatabaseManager: React.FC = () => {
         id: it.id,
         data: recomputeSequenceRow(it.data || {}, cols),
       }));
+      const paddedRows = padGridRows(loadedRows);
       const resolvedBox = resolveBoxLayoutConfig(dbObj.box_config, cols);
+      const jumpItemId = pendingJumpItemIdRef.current;
+      const jumpIdx = jumpItemId ? paddedRows.findIndex(r => r.id === jumpItemId) : -1;
+
       setSheetName(dbObj.name);
       setColumns(cols);
-      setRows(padGridRows(loadedRows));
+      setRows(paddedRows);
       setBoxConfig(resolvedBox);
-      setViewMode(resolvedBox.defaultViewMode === 'box' ? 'box' : 'sheet');
+      setViewMode(jumpIdx >= 0 ? 'sheet' : resolvedBox.defaultViewMode === 'box' ? 'box' : 'sheet');
       setUndoStack([]);
       setRedoStack([]);
-      setSelectedCell(null);
+      setSelectedCell(jumpIdx >= 0 ? { rowIdx: jumpIdx, colIdx: 0 } : null);
       setEditingCell(null);
       setSortConfig(null);
+      setSearchQuery('');
       setIsDirty(false);
+
+      if (jumpIdx >= 0) {
+        pendingJumpItemIdRef.current = null;
+        const jumpUid = paddedRows[jumpIdx]!.rowUid;
+        setTimeout(() => {
+          const trEl = gridContainerRef.current?.querySelector(
+            `tr[data-row-uid="${jumpUid}"]`
+          ) as HTMLElement | null;
+          trEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }, 80);
+      } else if (jumpItemId) {
+        pendingJumpItemIdRef.current = null;
+      }
     } catch (err: any) {
       console.error('Failed to load sheet items:', err);
       addToast('error', isEn ? 'Failed to load sheet data' : 'シートデータの取得に失敗しました');
@@ -356,8 +509,8 @@ export const CustomDatabaseManager: React.FC = () => {
       rowsToSave: GridRow[],
       configToSave: BoxLayoutConfig,
       silent = false
-    ) => {
-      if (!activeDbId) return;
+    ): Promise<boolean> => {
+      if (!activeDbId) return true;
       setSaving(true);
       try {
         // Keep only non-empty rows (preserve exact row order!)
@@ -408,9 +561,11 @@ export const CustomDatabaseManager: React.FC = () => {
               : `「${res.database.name}」を保存しました (${nonEmptyRows.length}行)`
           );
         }
+        return true;
       } catch (err: any) {
         console.error('Bulk sync failed:', err);
         addToast('error', err.message || (isEn ? 'Failed to save' : '保存に失敗しました'));
+        return false;
       } finally {
         setSaving(false);
       }
@@ -419,11 +574,26 @@ export const CustomDatabaseManager: React.FC = () => {
   );
 
   const handleSaveSheet = useCallback(
-    async (silent = false) => {
-      await performBulkSync(columns, rows, effectiveBoxConfig, silent);
+    async (silent = false): Promise<boolean> => {
+      return performBulkSync(columns, rows, effectiveBoxConfig, silent);
     },
     [performBulkSync, columns, rows, effectiveBoxConfig]
   );
+
+  // Warn before leaving page, switching Inventory tabs, switching DB sheets, or closing browser tab when unsaved
+  const unsavedGuard = useUnsavedChangesGuard({
+    isDirty: Boolean(activeDbId && isDirty),
+    onSave: () => handleSaveSheet(false),
+    itemName: sheetName.trim() || activeDb?.name || (isEn ? 'Custom Database' : 'カスタムデータベース'),
+    shouldBlockRoute: useCallback(
+      ({ currentLocation, nextLocation }: { currentLocation: { pathname: string; search: string }; nextLocation: { pathname: string; search: string } }) => {
+        if (currentLocation.pathname !== nextLocation.pathname) return true;
+        const nextTab = new URLSearchParams(nextLocation.search).get('tab');
+        return nextTab !== 'custom_db';
+      },
+      []
+    ),
+  });
 
   // ─── Freezer Box / Well-Plate Synchronization Handlers ────────────────────
   const nonEmptyBoxRows = useMemo<FreezerBoxRowItem[]>(
@@ -588,17 +758,17 @@ export const CustomDatabaseManager: React.FC = () => {
     [rows, columns, searchQuery]
   );
 
-  // Auto-save after 1.5s of inactivity when dirty
+  // Auto-save after 1.5s of inactivity when dirty (paused while editing or while unsaved-changes prompt is open)
   useEffect(() => {
-    if (!isDirty || !activeDbId || editingCell) return;
+    if (!isDirty || !activeDbId || editingCell || unsavedGuard.isOpen) return;
     const timer = setTimeout(() => {
       handleSaveSheet(true);
     }, 1500);
     return () => clearTimeout(timer);
-  }, [isDirty, activeDbId, editingCell, handleSaveSheet]);
+  }, [isDirty, activeDbId, editingCell, unsavedGuard.isOpen, handleSaveSheet]);
 
   // ─── Create Blank Excel Sheet or From Template ────────────────────────────
-  const handleCreateDatabase = async (templateId?: string) => {
+  const handleCreateDatabase = async (templateId?: string, initialFolder?: string) => {
     setCreateMenuOpen(false);
     try {
       let name = isEn ? `New Sheet ${databases.length + 1}` : `新規シート ${databases.length + 1}`;
@@ -628,6 +798,7 @@ export const CustomDatabaseManager: React.FC = () => {
         name,
         description,
         category,
+        folder: (initialFolder || '').trim(),
         columns: cols,
       });
 
@@ -641,6 +812,135 @@ export const CustomDatabaseManager: React.FC = () => {
       );
     } catch (err: any) {
       addToast('error', err.message || (isEn ? 'Failed to create database' : 'データベースの作成に失敗しました'));
+    }
+  };
+
+  // ─── Database Organization Helpers (Pin, Folder, Memo, Jump) ──────────────
+  const existingFolders = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of databases) {
+      const f = (d.folder || '').trim();
+      if (f) set.add(f);
+    }
+    return Array.from(set).sort((a, b) => a.localeCompare(b, isEn ? 'en' : 'ja', { numeric: true }));
+  }, [databases, isEn]);
+
+  const sortedTabDatabases = useMemo(() => {
+    const q = tabFilterQuery.trim().toLowerCase();
+    const list = q
+      ? databases.filter(
+          d =>
+            d.name.toLowerCase().includes(q) ||
+            (d.folder || '').toLowerCase().includes(q) ||
+            (d.description || '').toLowerCase().includes(q)
+        )
+      : databases;
+    return [...list].sort((a, b) => {
+      const pinDiff = (b.is_pinned ? 1 : 0) - (a.is_pinned ? 1 : 0);
+      if (pinDiff !== 0) return pinDiff;
+      return 0;
+    });
+  }, [databases, tabFilterQuery]);
+
+  const handleSelectDbFromOrganizer = useCallback(
+    (dbId: number, targetItemId?: number) => {
+      if (dbId === activeDbId) {
+        if (targetItemId) {
+          const idx = rows.findIndex(r => r.id === targetItemId);
+          if (idx >= 0) {
+            const uid = rows[idx]!.rowUid;
+            setViewMode('sheet');
+            setSortConfig(null);
+            setSearchQuery('');
+            setSelectedCell({ rowIdx: idx, colIdx: 0 });
+            setTimeout(() => {
+              const trEl = gridContainerRef.current?.querySelector(
+                `tr[data-row-uid="${uid}"]`
+              ) as HTMLElement | null;
+              trEl?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }, 60);
+          }
+        }
+        return;
+      }
+      unsavedGuard.confirmAction(() => {
+        pendingJumpItemIdRef.current = targetItemId ?? null;
+        setActiveDbId(dbId);
+      });
+    },
+    [activeDbId, rows, unsavedGuard]
+  );
+
+  const handleTogglePinDb = useCallback(
+    async (targetDb: CustomDb) => {
+      const nextPinned = !targetDb.is_pinned;
+      try {
+        const updated = await api.put<CustomDb>(`/custom-databases/${targetDb.id}`, {
+          is_pinned: nextPinned,
+        });
+        setDatabases(prev => prev.map(d => (d.id === updated.id ? updated : d)));
+        addToast(
+          'info',
+          nextPinned
+            ? isEn
+              ? `Pinned "${targetDb.name}"`
+              : `「${targetDb.name}」をピン留めしました`
+            : isEn
+            ? `Unpinned "${targetDb.name}"`
+            : `「${targetDb.name}」のピン留めを解除しました`
+        );
+      } catch (err: any) {
+        addToast('error', err.message || (isEn ? 'Failed to update pin' : 'ピン留めの更新に失敗しました'));
+      }
+    },
+    [addToast, isEn]
+  );
+
+  const openOrganizeModal = useCallback((targetDb: CustomDb) => {
+    setOrganizeModalDb(targetDb);
+    setOrgName(targetDb.name);
+    setOrgFolder(targetDb.folder || '');
+    setOrgDescription(targetDb.description || '');
+    setOrgPinned(Boolean(targetDb.is_pinned));
+    setOrgViewMode(targetDb.box_config?.defaultViewMode === 'box' ? 'box' : 'sheet');
+  }, []);
+
+  const handleSaveOrganizeModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!organizeModalDb) return;
+    const trimmedName = orgName.trim();
+    if (!trimmedName) {
+      addToast('warning', isEn ? 'Please enter a database name' : 'データベース名を入力してください');
+      return;
+    }
+    setOrgSaving(true);
+    try {
+      const mergedBoxConfig: Partial<BoxLayoutConfig> = {
+        ...(organizeModalDb.box_config || {}),
+        defaultViewMode: orgViewMode,
+      };
+      const updated = await api.put<CustomDb>(`/custom-databases/${organizeModalDb.id}`, {
+        name: trimmedName,
+        folder: orgFolder.trim(),
+        description: orgDescription.trim(),
+        is_pinned: orgPinned,
+        box_config: mergedBoxConfig,
+      });
+      setDatabases(prev => prev.map(d => (d.id === updated.id ? updated : d)));
+      if (activeDbId === updated.id) {
+        setSheetName(updated.name);
+        setBoxConfig(prev => ({ ...prev, defaultViewMode: orgViewMode }));
+        setViewMode(orgViewMode);
+      }
+      setOrganizeModalDb(null);
+      addToast(
+        'success',
+        isEn ? `Updated organization for "${updated.name}"` : `「${updated.name}」の整理設定を保存しました`
+      );
+    } catch (err: any) {
+      addToast('error', err.message || (isEn ? 'Failed to save settings' : '設定の保存に失敗しました'));
+    } finally {
+      setOrgSaving(false);
     }
   };
 
@@ -1036,11 +1336,17 @@ export const CustomDatabaseManager: React.FC = () => {
   // ─── Excel Multi-Cell Paste (TSV) & Copy & Keyboard Navigation ────────────
   const handleGridPaste = useCallback(
     (e: React.ClipboardEvent) => {
-      // If user is currently editing inside an input with single-line text, allow normal paste unless multiline TSV
+      const target = e.target as HTMLElement | null;
+      // Allow normal native paste inside column header inputs or any text/textarea field (unless multi-cell TSV in body)
+      if (target?.closest('thead')) return;
       const clipText = e.clipboardData.getData('text/plain');
       if (!clipText) return;
       const isMultiCell = clipText.includes('\t') || clipText.includes('\n');
-      if (!isMultiCell && editingCell) return;
+      const isEditableField =
+        (target instanceof HTMLInputElement && target.type !== 'checkbox') ||
+        target instanceof HTMLTextAreaElement ||
+        Boolean(target?.isContentEditable);
+      if (!isMultiCell && (editingCell || isEditableField)) return;
       if (!selectedCell) return;
 
       e.preventDefault();
@@ -1113,6 +1419,18 @@ export const CustomDatabaseManager: React.FC = () => {
         handleSaveSheet(false);
         return;
       }
+
+      // Never hijack keystrokes when focused inside a column header input, cell editor, date input, or select
+      const target = e.target as HTMLElement | null;
+      const isEditableControl =
+        (target instanceof HTMLInputElement && target.type !== 'checkbox') ||
+        target instanceof HTMLTextAreaElement ||
+        target instanceof HTMLSelectElement ||
+        Boolean(target?.isContentEditable);
+      if (isEditableControl) return;
+
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !editingCell) {
         e.preventDefault();
         if (e.shiftKey) handleRedo();
@@ -1182,6 +1500,234 @@ export const CustomDatabaseManager: React.FC = () => {
     },
     [selectedCell, editingCell, displayedRows, columns, handleSaveSheet, handleUndo, handleRedo, updateCellValue]
   );
+
+  // ─── Excel-like Drag-Fill Handle Execution & Range Preview ────────────────
+  const applyFillOperation = useCallback(
+    (params: {
+      targetCells: Array<{ rowIdx: number; colIdx: number }>;
+      rawSourceValue: any;
+      sourceText: string;
+      tokens: NumericToken[];
+      mode: FillMode;
+    }) => {
+      const { targetCells, rawSourceValue, sourceText, tokens, mode } = params;
+      if (targetCells.length === 0) return;
+
+      pushUndo(columns, rows);
+
+      // Group cell updates by rowUid so sorted/filtered views map to exact underlying rows
+      const rowUpdates = new Map<string, Array<{ col: ColumnDef; val: any }>>();
+      let appliedCount = 0;
+      let firstPreview = '';
+      let lastPreview = '';
+
+      targetCells.forEach((cell, idx) => {
+        const dispRow = displayedRows[cell.rowIdx];
+        const targetCol = columns[cell.colIdx];
+        if (!dispRow || !targetCol || targetCol.computed) return;
+
+        const offset = idx + 1;
+        const genStr = generateFilledString(sourceText, tokens, mode, offset);
+        const typedVal = coerceFilledValueForColumn(rawSourceValue, genStr, mode, targetCol);
+
+        const list = rowUpdates.get(dispRow.rowUid) || [];
+        list.push({ col: targetCol, val: typedVal });
+        rowUpdates.set(dispRow.rowUid, list);
+
+        appliedCount += 1;
+        if (appliedCount === 1) firstPreview = genStr;
+        lastPreview = genStr;
+      });
+
+      if (appliedCount === 0) {
+        setFillOptionsMenu(null);
+        return;
+      }
+
+      setRows(prev =>
+        prev.map(r => {
+          const updates = rowUpdates.get(r.rowUid);
+          if (!updates) return r;
+          let nextData = { ...r.data };
+          let touchedSeq = false;
+          for (const u of updates) {
+            nextData[u.col.key] = u.val;
+            if (u.col.type === 'sequence') touchedSeq = true;
+          }
+          if (touchedSeq) {
+            nextData = recomputeSequenceRow(nextData, columns);
+          }
+          return { ...r, data: nextData };
+        })
+      );
+
+      const lastTarget = targetCells[targetCells.length - 1];
+      if (lastTarget) {
+        setSelectedCell({ rowIdx: lastTarget.rowIdx, colIdx: lastTarget.colIdx });
+      }
+      setIsDirty(true);
+      setFillOptionsMenu(null);
+
+      if (mode.kind === 'copy') {
+        addToast(
+          'info',
+          isEn
+            ? `Copied to ${appliedCount} cell${appliedCount > 1 ? 's' : ''}`
+            : `${appliedCount}マスにコピーしました`
+        );
+      } else {
+        const rangeHint =
+          appliedCount > 1 && firstPreview !== lastPreview
+            ? ` (${firstPreview} → ${lastPreview})`
+            : firstPreview
+            ? ` (${firstPreview})`
+            : '';
+        addToast(
+          'info',
+          isEn
+            ? `Filled ${appliedCount} cell${appliedCount > 1 ? 's' : ''}${rangeHint}`
+            : `${appliedCount}マスに連続入力しました${rangeHint}`
+        );
+      }
+    },
+    [columns, rows, displayedRows, pushUndo, addToast, isEn]
+  );
+
+  // Finish drag-fill on global mouseup
+  useEffect(() => {
+    if (!fillDrag) return;
+
+    const handleMouseUp = (e: MouseEvent) => {
+      const drag = fillDragRef.current;
+      setFillDrag(null);
+      if (!drag) return;
+
+      const { startRowIdx, startColIdx, endRowIdx, endColIdx } = drag;
+      if (startRowIdx === endRowIdx && startColIdx === endColIdx) return;
+
+      const targets: Array<{ rowIdx: number; colIdx: number }> = [];
+      if (startColIdx === endColIdx) {
+        const dir = endRowIdx > startRowIdx ? 1 : -1;
+        for (let r = startRowIdx + dir; dir > 0 ? r <= endRowIdx : r >= endRowIdx; r += dir) {
+          targets.push({ rowIdx: r, colIdx: startColIdx });
+        }
+      } else if (startRowIdx === endRowIdx) {
+        const dir = endColIdx > startColIdx ? 1 : -1;
+        for (let c = startColIdx + dir; dir > 0 ? c <= endColIdx : c >= endColIdx; c += dir) {
+          targets.push({ rowIdx: startRowIdx, colIdx: c });
+        }
+      }
+
+      if (targets.length === 0) return;
+
+      const srcDispRow = displayedRows[startRowIdx];
+      const srcCol = columns[startColIdx];
+      if (!srcDispRow || !srcCol) return;
+
+      const rawSourceValue = srcDispRow.data[srcCol.key];
+      const sourceText =
+        rawSourceValue === null || rawSourceValue === undefined
+          ? ''
+          : Array.isArray(rawSourceValue)
+          ? rawSourceValue.join(', ')
+          : String(rawSourceValue);
+
+      const isCheckboxOrRadio = srcCol.type === 'checkbox' || srcCol.type === 'radio';
+      const isDate = srcCol.type === 'date' && isIsoDateString(sourceText);
+      const tokens = isCheckboxOrRadio || isDate ? [] : extractNumericTokens(sourceText);
+
+      // No numeric tokens (or checkbox/radio/empty): copy immediately like Excel
+      if (!isDate && tokens.length === 0) {
+        applyFillOperation({
+          targetCells: targets,
+          rawSourceValue,
+          sourceText,
+          tokens: [],
+          mode: { kind: 'copy' },
+        });
+        return;
+      }
+
+      // Contains numbers or ISO date: open Auto-Fill Options popover right near release position
+      const isReverse = endRowIdx < startRowIdx || endColIdx < startColIdx;
+      const defaultStep = isReverse ? -1 : 1;
+      const hasAnyZeroPad = tokens.some(t => t.hasLeadingZero);
+
+      setFillOptionsMenu({
+        x: e.clientX,
+        y: e.clientY,
+        sourceRowIdx: startRowIdx,
+        sourceColIdx: startColIdx,
+        targetCells: targets,
+        rawSourceValue,
+        sourceText,
+        sourceColType: srcCol.type,
+        tokens,
+        isIsoDate: isDate,
+        step: defaultStep,
+        keepZeroPad: hasAnyZeroPad,
+      });
+    };
+
+    window.addEventListener('mouseup', handleMouseUp);
+    return () => window.removeEventListener('mouseup', handleMouseUp);
+  }, [fillDrag, displayedRows, columns, applyFillOperation]);
+
+  // Keyboard shortcuts while Auto-Fill Options popover is open (Enter = apply default, Escape = cancel)
+  useEffect(() => {
+    if (!fillOptionsMenu) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setFillOptionsMenu(null);
+      } else if (e.key === 'Enter' && !(e.target instanceof HTMLInputElement)) {
+        e.preventDefault();
+        const defaultMode: FillMode = fillOptionsMenu.isIsoDate
+          ? { kind: 'date_series', unit: 'day', step: fillOptionsMenu.step || 1 }
+          : fillOptionsMenu.tokens.length > 0
+          ? {
+              kind: 'increment_token',
+              tokenIndex: fillOptionsMenu.tokens.length - 1,
+              step: fillOptionsMenu.step || 1,
+              keepZeroPad: fillOptionsMenu.keepZeroPad,
+            }
+          : { kind: 'copy' };
+        applyFillOperation({
+          targetCells: fillOptionsMenu.targetCells,
+          rawSourceValue: fillOptionsMenu.rawSourceValue,
+          sourceText: fillOptionsMenu.sourceText,
+          tokens: fillOptionsMenu.tokens,
+          mode: defaultMode,
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [fillOptionsMenu, applyFillOperation]);
+
+  // Fast O(1) lookup set for cells currently highlighted by drag-fill or pending fill options menu
+  const fillPreviewCellSet = useMemo(() => {
+    const set = new Set<string>();
+    if (fillDrag) {
+      const { startRowIdx, startColIdx, endRowIdx, endColIdx } = fillDrag;
+      if (startColIdx === endColIdx && startRowIdx !== endRowIdx) {
+        const dir = endRowIdx > startRowIdx ? 1 : -1;
+        for (let r = startRowIdx + dir; dir > 0 ? r <= endRowIdx : r >= endRowIdx; r += dir) {
+          set.add(`${r}:${startColIdx}`);
+        }
+      } else if (startRowIdx === endRowIdx && startColIdx !== endColIdx) {
+        const dir = endColIdx > startColIdx ? 1 : -1;
+        for (let c = startColIdx + dir; dir > 0 ? c <= endColIdx : c >= endColIdx; c += dir) {
+          set.add(`${startRowIdx}:${c}`);
+        }
+      }
+    } else if (fillOptionsMenu) {
+      for (const cell of fillOptionsMenu.targetCells) {
+        set.add(`${cell.rowIdx}:${cell.colIdx}`);
+      }
+    }
+    return set;
+  }, [fillDrag, fillOptionsMenu]);
 
   // Save edited dropdown/radio options
   const handleSaveColumnOptions = () => {
@@ -1355,17 +1901,21 @@ export const CustomDatabaseManager: React.FC = () => {
           }}
           onBlur={() => setEditingCell(null)}
           onKeyDown={(e) => {
+            if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             if (e.key === 'Enter') {
               e.preventDefault();
               setEditingCell(null);
               setSelectedCell({ rowIdx: Math.min(displayedRows.length - 1, rowIdx + 1), colIdx });
+              requestAnimationFrame(() => gridContainerRef.current?.focus());
             } else if (e.key === 'Tab') {
               e.preventDefault();
               setEditingCell(null);
               const nextC = e.shiftKey ? Math.max(0, colIdx - 1) : Math.min(columns.length - 1, colIdx + 1);
               setSelectedCell({ rowIdx, colIdx: nextC });
+              requestAnimationFrame(() => gridContainerRef.current?.focus());
             } else if (e.key === 'Escape') {
               setEditingCell(null);
+              requestAnimationFrame(() => gridContainerRef.current?.focus());
             }
           }}
           className={`w-full h-full px-2 py-1 bg-[#0b1020] text-xs text-white outline-none ring-2 ring-inset ring-indigo-500 ${
@@ -1457,6 +2007,30 @@ export const CustomDatabaseManager: React.FC = () => {
 
         {/* Action Buttons */}
         <div className="flex flex-wrap items-center gap-1.5">
+          {/* Toggle Search-Centered Database Organizer Sidebar */}
+          {databases.length > 0 && (
+            <button
+              type="button"
+              onClick={() => toggleOrganizerOpen()}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                organizerOpen
+                  ? 'bg-teal-600/25 border-teal-400/50 text-teal-200'
+                  : 'bg-white/5 hover:bg-white/10 border-white/15 text-gray-200'
+              }`}
+              title={
+                isEn
+                  ? 'Open/close search-centered database organizer (search names, folders, columns & cell contents)'
+                  : 'データベース検索・整理パネルを開閉（DB名・フォルダ・列名・セル中身を横断検索）'
+              }
+            >
+              <PanelLeftOpen className="w-3.5 h-3.5 text-teal-400" />
+              <span>{isEn ? 'Search & Organize' : 'DB検索・整理'}</span>
+              <span className="text-[10px] font-mono px-1.5 py-0.2 rounded-full bg-black/30 text-teal-200">
+                {databases.length}
+              </span>
+            </button>
+          )}
+
           {/* Create Database Dropdown */}
           <div className="relative">
             <button
@@ -1572,6 +2146,48 @@ export const CustomDatabaseManager: React.FC = () => {
               className="bg-white/5 border border-white/10 focus:border-indigo-500 rounded-lg px-2.5 py-1 text-xs font-bold text-white outline-none w-44"
               placeholder={isEn ? 'Sheet name...' : 'シート名...'}
             />
+
+            {/* Quick Pin & Folder Organization Controls for Active DB */}
+            <button
+              type="button"
+              onClick={() => handleTogglePinDb(activeDb)}
+              className={`p-1.5 rounded-lg border transition-colors ${
+                activeDb.is_pinned
+                  ? 'bg-amber-500/20 border-amber-400/40 text-amber-300'
+                  : 'bg-white/5 border-white/10 text-gray-400 hover:text-amber-300 hover:bg-white/10'
+              }`}
+              title={
+                activeDb.is_pinned
+                  ? isEn
+                    ? 'Pinned (click to unpin)'
+                    : 'ピン留め中（クリックで解除）'
+                  : isEn
+                  ? 'Pin this database'
+                  : 'このデータベースをピン留め'
+              }
+            >
+              <Pin className="w-3.5 h-3.5" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => openOrganizeModal(activeDb)}
+              className={`px-2 py-1 rounded-lg border text-[11px] flex items-center gap-1 transition-colors max-w-[160px] ${
+                activeDb.folder
+                  ? 'bg-indigo-500/15 border-indigo-400/35 text-indigo-200 hover:bg-indigo-500/25'
+                  : 'bg-white/5 border-white/10 text-gray-400 hover:text-white hover:bg-white/10'
+              }`}
+              title={
+                isEn
+                  ? 'Set folder, memo, pin & default view for this database'
+                  : 'このデータベースのフォルダ・メモ・表示形式を整理'
+              }
+            >
+              <Folder className="w-3.5 h-3.5 flex-shrink-0" />
+              <span className="truncate">
+                {activeDb.folder || (isEn ? 'Set folder' : 'フォルダ設定')}
+              </span>
+            </button>
 
             {/* View Mode Toggle Pill: Sheet View vs Box / Plate Map (saved per database) */}
             <div className="flex items-center p-0.5 rounded-lg bg-black/40 border border-white/15">
@@ -1721,6 +2337,23 @@ export const CustomDatabaseManager: React.FC = () => {
         </div>
       )}
 
+      {/* ─── MAIN WORKSPACE (OPTIONAL LEFT ORGANIZER SIDEBAR + ACTIVE SHEET / BOX VIEW) ─── */}
+      <div className="flex flex-1 min-h-0">
+        {organizerOpen && databases.length > 0 && (
+          <CustomDbOrganizerSidebar
+            isEn={isEn}
+            databases={databases}
+            activeDbId={activeDbId}
+            onSelectDb={handleSelectDbFromOrganizer}
+            onTogglePin={handleTogglePinDb}
+            onOpenOrganizeModal={openOrganizeModal}
+            onDeleteDb={handleDeleteDatabase}
+            onCreateNewDb={(folder) => handleCreateDatabase(undefined, folder)}
+            onClose={() => toggleOrganizerOpen(false)}
+          />
+        )}
+
+        <div className="flex-1 min-w-0 flex flex-col">
       {/* ─── EXCEL-LIKE SPREADSHEET GRID ─── */}
       {loading ? (
         <div className="py-16 text-center text-sm text-gray-400">{isEn ? 'Loading...' : '読み込み中...'}</div>
@@ -1801,7 +2434,7 @@ export const CustomDatabaseManager: React.FC = () => {
             </div>
           )}
 
-          <table className="border-collapse table-fixed w-max min-w-full select-none">
+          <table className={`border-collapse table-fixed w-max min-w-full select-none ${fillDrag ? 'cursor-crosshair' : ''}`}>
             <thead className="sticky top-0 z-20">
               {/* Row 1: Excel Column Letters (A, B, C...) + Category Badge */}
               <tr className="bg-[#182030] text-[10px] text-gray-400">
@@ -1902,9 +2535,19 @@ export const CustomDatabaseManager: React.FC = () => {
                     <input
                       type="text"
                       value={col.name}
+                      onFocus={() => {
+                        setSelectedCell(null);
+                        setEditingCell(null);
+                      }}
                       onChange={(e) => updateColumnName(colIdx, e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.nativeEvent.isComposing || e.keyCode === 229) return;
+                        if (e.key === 'Enter' || e.key === 'Escape') {
+                          e.currentTarget.blur();
+                        }
+                      }}
                       placeholder={isEn ? `Col ${indexToExcelCol(colIdx)}...` : `項目 ${indexToExcelCol(colIdx)}...`}
-                      className="w-full bg-transparent px-2 py-1.5 text-xs font-bold text-white placeholder:text-gray-500 outline-none focus:bg-indigo-950/60 focus:ring-1 focus:ring-inset focus:ring-indigo-400"
+                      className="w-full bg-transparent px-2 py-1.5 text-xs font-bold text-white placeholder:text-gray-500 outline-none select-text focus:bg-indigo-950/60 focus:ring-1 focus:ring-inset focus:ring-indigo-400"
                     />
                   </th>
                 ))}
@@ -1935,6 +2578,8 @@ export const CustomDatabaseManager: React.FC = () => {
 
                   {columns.map((col, colIdx) => {
                     const isSelected = selectedCell?.rowIdx === rowIdx && selectedCell?.colIdx === colIdx;
+                    const isEditingThis = editingCell?.rowIdx === rowIdx && editingCell?.colIdx === colIdx;
+                    const isFillPreview = fillPreviewCellSet.has(`${rowIdx}:${colIdx}`);
                     const cellText = formatCellDisplayValue(dispRow.data[col.key], col).trim().toLowerCase();
                     const isDup =
                       highlightDuplicates &&
@@ -1956,6 +2601,21 @@ export const CustomDatabaseManager: React.FC = () => {
                             setEditingCell({ rowIdx, colIdx });
                           }
                         }}
+                        onMouseEnter={() => {
+                          if (!fillDragRef.current) return;
+                          const drag = fillDragRef.current;
+                          const dRow = Math.abs(rowIdx - drag.startRowIdx);
+                          const dCol = Math.abs(colIdx - drag.startColIdx);
+                          if (dRow >= dCol) {
+                            setFillDrag(prev =>
+                              prev ? { ...prev, endRowIdx: rowIdx, endColIdx: prev.startColIdx } : null
+                            );
+                          } else {
+                            setFillDrag(prev =>
+                              prev ? { ...prev, endRowIdx: prev.startRowIdx, endColIdx: colIdx } : null
+                            );
+                          }
+                        }}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           setSelectedCell({ rowIdx, colIdx });
@@ -1967,8 +2627,10 @@ export const CustomDatabaseManager: React.FC = () => {
                             rowIdx: dispRow.originalIndex,
                           });
                         }}
-                        className={`border p-0 align-middle transition-colors ${
-                          isSelected
+                        className={`relative border p-0 align-middle transition-colors ${
+                          isFillPreview
+                            ? 'border-emerald-400 border-dashed ring-1 ring-inset ring-emerald-400/80 bg-emerald-500/15'
+                            : isSelected
                             ? 'border-indigo-400 ring-1 ring-inset ring-indigo-400 bg-indigo-500/10'
                             : isDup
                             ? 'border-amber-400/60 bg-amber-500/15'
@@ -1976,6 +2638,29 @@ export const CustomDatabaseManager: React.FC = () => {
                         }`}
                       >
                         {renderCell(dispRow, rowIdx, col, colIdx)}
+
+                        {/* Excel-style Bottom-Right Fill Handle */}
+                        {isSelected && !isEditingThis && !col.computed && (
+                          <div
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setFillOptionsMenu(null);
+                              setFillDrag({
+                                startRowIdx: rowIdx,
+                                startColIdx: colIdx,
+                                endRowIdx: rowIdx,
+                                endColIdx: colIdx,
+                              });
+                            }}
+                            title={
+                              isEn
+                                ? 'Drag to copy or auto-fill numeric series'
+                                : '右下をドラッグしてコピー・連番入力'
+                            }
+                            className="absolute -bottom-[4px] -right-[4px] w-[9px] h-[9px] bg-indigo-400 hover:bg-emerald-400 border border-[#0b0f17] rounded-[1px] cursor-crosshair z-[15] shadow-sm transition-colors"
+                          />
+                        )}
                       </td>
                     );
                   })}
@@ -1999,9 +2684,11 @@ export const CustomDatabaseManager: React.FC = () => {
           </div>
         </div>
       )}
+        </div>
+      </div>
 
       {/* ─── BOTTOM EXCEL-STYLE SHEET TABS BAR ─── */}
-      <div className="px-2 py-1.5 border-t border-white/10 bg-[#151b26] flex items-center gap-1 overflow-x-auto custom-scrollbar">
+      <div className="px-2 py-1.5 border-t border-white/10 bg-[#151b26] flex items-center gap-1.5 overflow-x-auto custom-scrollbar">
         <button
           type="button"
           onClick={() => handleCreateDatabase()}
@@ -2011,33 +2698,72 @@ export const CustomDatabaseManager: React.FC = () => {
           <Plus className="w-3.5 h-3.5" />
         </button>
 
-        {databases.map(dbItem => {
+        {databases.length >= 4 && (
+          <div className="relative flex-shrink-0">
+            <Search className="w-3 h-3 text-gray-500 absolute left-2 top-1.5" />
+            <input
+              type="text"
+              value={tabFilterQuery}
+              onChange={(e) => setTabFilterQuery(e.target.value)}
+              placeholder={isEn ? 'Filter tabs...' : 'タブ絞り込み...'}
+              className="w-32 bg-black/30 border border-white/10 focus:border-teal-400 rounded-md pl-6 pr-5 py-0.5 text-[11px] text-white placeholder:text-gray-500 outline-none"
+            />
+            {tabFilterQuery && (
+              <button
+                type="button"
+                onClick={() => setTabFilterQuery('')}
+                className="absolute right-1.5 top-1.5 text-gray-400 hover:text-white"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+        )}
+
+        {sortedTabDatabases.map(dbItem => {
           const isActive = dbItem.id === activeDbId;
           return (
             <button
               key={dbItem.id}
               type="button"
-              onClick={async () => {
-                if (isActive) return;
-                if (isDirty) await handleSaveSheet(true);
-                setActiveDbId(dbItem.id);
-              }}
+              onClick={() => handleSelectDbFromOrganizer(dbItem.id)}
+              title={
+                dbItem.folder
+                  ? `[${dbItem.folder}] ${dbItem.name}${dbItem.description ? ` — ${dbItem.description}` : ''}`
+                  : dbItem.description
+                  ? `${dbItem.name} — ${dbItem.description}`
+                  : dbItem.name
+              }
               className={`px-3 py-1 rounded-md text-xs font-medium flex items-center gap-1.5 flex-shrink-0 border transition-colors ${
                 isActive
                   ? 'bg-teal-500/15 text-teal-200 border-teal-400/40 font-semibold'
                   : 'bg-white/[0.03] text-gray-400 border-transparent hover:bg-white/10 hover:text-white'
               }`}
             >
+              {dbItem.is_pinned && (
+                <Pin className="w-3 h-3 text-amber-400 flex-shrink-0" />
+              )}
               {dbItem.box_config?.defaultViewMode === 'box' ? (
                 <Grid3X3 className="w-3 h-3 text-teal-400 opacity-90" />
               ) : (
                 <FileSpreadsheet className="w-3 h-3 opacity-75" />
+              )}
+              {dbItem.folder && (
+                <span className="text-[10px] px-1 rounded bg-indigo-500/20 text-indigo-300 max-w-[70px] truncate">
+                  {dbItem.folder}
+                </span>
               )}
               <span className="max-w-[160px] truncate">{dbItem.name}</span>
               <span className="text-[10px] opacity-60 font-mono">({dbItem.item_count || 0})</span>
             </button>
           );
         })}
+
+        {tabFilterQuery && sortedTabDatabases.length === 0 && (
+          <span className="text-[11px] text-gray-500 px-2 flex-shrink-0">
+            {isEn ? 'No matching tabs' : '一致するタブがありません'}
+          </span>
+        )}
       </div>
 
       {/* ─── RIGHT-CLICK CONTEXT MENU (Column Category / Sort / Row & Column Ops) ─── */}
@@ -2253,6 +2979,195 @@ export const CustomDatabaseManager: React.FC = () => {
         </div>
       )}
 
+      {/* ─── DATABASE ORGANIZATION MODAL (Folder, Pin, Description, Default View) ─── */}
+      {organizeModalDb && (
+        <div
+          className="fixed inset-0 z-[1150] bg-black/75 flex items-center justify-center p-4"
+          onClick={() => setOrganizeModalDb(null)}
+        >
+          <div
+            className="bg-[#161b22] border border-white/15 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl text-gray-100"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h4 className="font-bold text-sm flex items-center gap-2">
+                <SlidersHorizontal className="w-4 h-4 text-teal-400" />
+                <span>{isEn ? 'Organize Database' : 'データベースの整理・設定'}</span>
+              </h4>
+              <button
+                type="button"
+                onClick={() => setOrganizeModalDb(null)}
+                className="text-gray-400 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveOrganizeModal} className="space-y-3 text-xs">
+              <div>
+                <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  {isEn ? 'Database Name' : 'データベース名'}
+                </label>
+                <input
+                  type="text"
+                  value={orgName}
+                  onChange={(e) => setOrgName(e.target.value)}
+                  className="w-full bg-black/35 border border-white/15 focus:border-teal-400 rounded-lg px-3 py-2 text-xs text-white outline-none"
+                  required
+                />
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  {isEn ? 'Folder / Group' : 'フォルダ / グループ'}
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    list="custom-db-folder-suggestions"
+                    value={orgFolder}
+                    onChange={(e) => setOrgFolder(e.target.value)}
+                    placeholder={
+                      isEn
+                        ? 'e.g. Project A, -80°C Freezer, Primers...'
+                        : '例: Project A、-80℃冷凍庫、プライマー類...'
+                    }
+                    className="flex-1 bg-black/35 border border-white/15 focus:border-indigo-400 rounded-lg px-3 py-2 text-xs text-white outline-none"
+                  />
+                  {orgFolder && (
+                    <button
+                      type="button"
+                      onClick={() => setOrgFolder('')}
+                      className="px-2 py-2 rounded-lg bg-white/5 hover:bg-white/10 text-gray-400 hover:text-white"
+                      title={isEn ? 'Clear folder' : 'フォルダを解除'}
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
+                <datalist id="custom-db-folder-suggestions">
+                  {existingFolders.map(f => (
+                    <option key={f} value={f} />
+                  ))}
+                </datalist>
+
+                {existingFolders.length > 0 && (
+                  <div className="mt-1.5 flex flex-wrap gap-1">
+                    {existingFolders.map(f => (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => setOrgFolder(f)}
+                        className={`px-2 py-0.5 rounded-full text-[10px] border transition-colors flex items-center gap-1 ${
+                          orgFolder.trim() === f
+                            ? 'bg-indigo-500/25 border-indigo-400 text-indigo-200 font-semibold'
+                            : 'bg-white/5 border-white/10 text-gray-400 hover:text-white'
+                        }`}
+                      >
+                        <Folder className="w-2.5 h-2.5" />
+                        <span>{f}</span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                  {isEn ? 'Description / Searchable Memo' : '説明・検索用メモ'}
+                </label>
+                <textarea
+                  rows={2}
+                  value={orgDescription}
+                  onChange={(e) => setOrgDescription(e.target.value)}
+                  placeholder={
+                    isEn
+                      ? 'Optional notes, freezer rack location, or keywords for search...'
+                      : '用途・保管ラック番号・検索用キーワードなど...'
+                  }
+                  className="w-full bg-black/35 border border-white/15 focus:border-teal-400 rounded-lg px-3 py-2 text-xs text-white outline-none"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <div>
+                  <label className="block text-[11px] font-semibold text-gray-300 mb-1">
+                    {isEn ? 'Default View' : '標準の表示形式'}
+                  </label>
+                  <div className="flex items-center p-0.5 rounded-lg bg-black/40 border border-white/15">
+                    <button
+                      type="button"
+                      onClick={() => setOrgViewMode('sheet')}
+                      className={`flex-1 py-1.5 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1 ${
+                        orgViewMode === 'sheet'
+                          ? 'bg-teal-600 text-white'
+                          : 'text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      <FileSpreadsheet className="w-3 h-3" />
+                      <span>{isEn ? 'Sheet' : '表'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setOrgViewMode('box')}
+                      className={`flex-1 py-1.5 rounded-md text-[11px] font-semibold flex items-center justify-center gap-1 ${
+                        orgViewMode === 'box'
+                          ? 'bg-teal-600 text-white'
+                          : 'text-gray-400 hover:text-white'
+                      }`}
+                    >
+                      <Grid3X3 className="w-3 h-3" />
+                      <span>{isEn ? 'Box' : 'Box'}</span>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col justify-end">
+                  <button
+                    type="button"
+                    onClick={() => setOrgPinned(p => !p)}
+                    className={`w-full py-2 px-3 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors ${
+                      orgPinned
+                        ? 'bg-amber-500/20 border-amber-400/50 text-amber-200'
+                        : 'bg-white/5 border-white/15 text-gray-300 hover:bg-white/10'
+                    }`}
+                  >
+                    <Pin className="w-3.5 h-3.5" />
+                    <span>
+                      {orgPinned
+                        ? isEn
+                          ? 'Pinned to top'
+                          : '上部にピン留め中'
+                        : isEn
+                        ? 'Pin to top'
+                        : '上部にピン留め'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setOrganizeModalDb(null)}
+                  className="btn-secondary px-3 py-1.5 text-xs"
+                >
+                  {isEn ? 'Cancel' : 'キャンセル'}
+                </button>
+                <button
+                  type="submit"
+                  disabled={orgSaving}
+                  className="px-4 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-500 text-white text-xs font-semibold flex items-center gap-1"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>{orgSaving ? (isEn ? 'Saving...' : '保存中...') : isEn ? 'Save' : '保存'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* ─── MULTI-SHEET EXCEL PICKER MODAL ─── */}
       {excelSheetPicker && (
         <div
@@ -2293,6 +3208,262 @@ export const CustomDatabaseManager: React.FC = () => {
           </div>
         </div>
       )}
+
+      {/* ─── EXCEL-LIKE AUTO-FILL OPTIONS POPOVER (Choose plain copy or which number to increment) ─── */}
+      {fillOptionsMenu && (
+        <div
+          className="fixed inset-0 z-[1140]"
+          onMouseDown={() => setFillOptionsMenu(null)}
+        >
+          <div
+            style={{
+              position: 'fixed',
+              top: Math.max(
+                12,
+                Math.min(
+                  fillOptionsMenu.y + 8,
+                  window.innerHeight - Math.min(460, 210 + fillOptionsMenu.tokens.length * 64 + (fillOptionsMenu.isIsoDate ? 210 : 0))
+                )
+              ),
+              left: Math.max(12, Math.min(fillOptionsMenu.x + 8, window.innerWidth - 340)),
+            }}
+            onMouseDown={(e) => e.stopPropagation()}
+            className="w-80 max-w-[calc(100vw-24px)] bg-[#161e2e] border border-emerald-400/40 rounded-xl shadow-2xl overflow-hidden text-xs text-gray-100"
+          >
+            {/* Header */}
+            <div className="px-3 py-2 bg-[#111826] border-b border-white/10 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 min-w-0">
+                <Sparkles className="w-3.5 h-3.5 text-emerald-400 flex-shrink-0" />
+                <span className="font-bold text-white truncate">
+                  {isEn
+                    ? `Auto-Fill (${fillOptionsMenu.targetCells.length} cells)`
+                    : `オートフィル形式を選択 (${fillOptionsMenu.targetCells.length}マス)`}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFillOptionsMenu(null)}
+                className="p-0.5 rounded text-gray-400 hover:text-white hover:bg-white/10"
+                title={isEn ? 'Cancel (Esc)' : 'キャンセル (Esc)'}
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {/* Step & Zero-Pad Controls */}
+            <div className="px-3 py-2 bg-black/25 border-b border-white/10 space-y-1.5">
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-[11px] text-gray-400 flex-shrink-0">
+                  {isEn ? 'Step:' : '増分:'}
+                </span>
+                <div className="flex items-center gap-1 flex-wrap justify-end">
+                  {[-1, 1, 2, 5, 10].map(presetStep => (
+                    <button
+                      key={presetStep}
+                      type="button"
+                      onClick={() =>
+                        setFillOptionsMenu(prev => (prev ? { ...prev, step: presetStep } : null))
+                      }
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-mono border transition-colors ${
+                        fillOptionsMenu.step === presetStep
+                          ? 'bg-emerald-500/25 border-emerald-400 text-emerald-200 font-bold'
+                          : 'bg-white/5 border-white/10 text-gray-300 hover:bg-white/10'
+                      }`}
+                    >
+                      {presetStep > 0 ? `+${presetStep}` : presetStep}
+                    </button>
+                  ))}
+                  <input
+                    type="number"
+                    value={fillOptionsMenu.step}
+                    onChange={(e) => {
+                      const n = parseInt(e.target.value, 10);
+                      setFillOptionsMenu(prev =>
+                        prev ? { ...prev, step: Number.isNaN(n) ? 0 : n } : null
+                      );
+                    }}
+                    className="w-14 bg-black/40 border border-white/15 focus:border-emerald-400 rounded px-1.5 py-0.5 text-[11px] font-mono text-white text-right outline-none"
+                    title={isEn ? 'Custom step' : '任意の増分'}
+                  />
+                </div>
+              </div>
+
+              {fillOptionsMenu.tokens.some(t => t.hasLeadingZero) && (
+                <label className="flex items-center gap-1.5 text-[11px] text-gray-300 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={fillOptionsMenu.keepZeroPad}
+                    onChange={(e) =>
+                      setFillOptionsMenu(prev =>
+                        prev ? { ...prev, keepZeroPad: e.target.checked } : null
+                      )
+                    }
+                    className="accent-emerald-500"
+                  />
+                  <span>
+                    {isEn ? 'Preserve zero-padding (001 → 002)' : 'ゼロ埋めを維持する (001 → 002)'}
+                  </span>
+                </label>
+              )}
+            </div>
+
+            {/* Choices List */}
+            <div className="p-2 space-y-1.5 max-h-72 overflow-y-auto custom-scrollbar">
+              {/* Option 1: Plain Copy */}
+              <button
+                type="button"
+                onClick={() =>
+                  applyFillOperation({
+                    targetCells: fillOptionsMenu.targetCells,
+                    rawSourceValue: fillOptionsMenu.rawSourceValue,
+                    sourceText: fillOptionsMenu.sourceText,
+                    tokens: fillOptionsMenu.tokens,
+                    mode: { kind: 'copy' },
+                  })
+                }
+                className="w-full text-left px-2.5 py-2 rounded-lg bg-white/[0.04] hover:bg-indigo-500/20 border border-white/10 hover:border-indigo-400/50 transition-colors"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-gray-100 flex items-center gap-1.5">
+                    <Copy className="w-3.5 h-3.5 text-indigo-300" />
+                    <span>{isEn ? 'Copy cells (no increment)' : '単純コピー（そのまま複製）'}</span>
+                  </span>
+                </div>
+                <div className="mt-1 text-[10px] font-mono text-gray-400 truncate">
+                  {buildFillPreviewSamples(
+                    fillOptionsMenu.sourceText,
+                    fillOptionsMenu.tokens,
+                    { kind: 'copy' },
+                    fillOptionsMenu.targetCells.length
+                  )}
+                </div>
+              </button>
+
+              {/* Date Series Options (when dragging an ISO date column) */}
+              {fillOptionsMenu.isIsoDate &&
+                (
+                  [
+                    { unit: 'day', labelJa: '日を進める', labelEn: 'Fill Days' },
+                    { unit: 'week', labelJa: '週を進める (+7日)', labelEn: 'Fill Weeks (+7d)' },
+                    { unit: 'month', labelJa: '月を進める', labelEn: 'Fill Months' },
+                    { unit: 'year', labelJa: '年を進める', labelEn: 'Fill Years' },
+                  ] as const
+                ).map((opt, idx) => {
+                  const mode: FillMode = {
+                    kind: 'date_series',
+                    unit: opt.unit,
+                    step: fillOptionsMenu.step || 1,
+                  };
+                  return (
+                    <button
+                      key={opt.unit}
+                      type="button"
+                      onClick={() =>
+                        applyFillOperation({
+                          targetCells: fillOptionsMenu.targetCells,
+                          rawSourceValue: fillOptionsMenu.rawSourceValue,
+                          sourceText: fillOptionsMenu.sourceText,
+                          tokens: fillOptionsMenu.tokens,
+                          mode,
+                        })
+                      }
+                      className={`w-full text-left px-2.5 py-2 rounded-lg border transition-colors ${
+                        idx === 0
+                          ? 'bg-emerald-500/12 hover:bg-emerald-500/25 border-emerald-400/40'
+                          : 'bg-white/[0.04] hover:bg-emerald-500/20 border-white/10 hover:border-emerald-400/50'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-white">
+                          {isEn ? opt.labelEn : opt.labelJa}
+                          <span className="ml-1.5 text-[10px] font-mono text-emerald-300">
+                            ({(fillOptionsMenu.step || 1) > 0 ? `+${fillOptionsMenu.step || 1}` : fillOptionsMenu.step || 1})
+                          </span>
+                        </span>
+                        {idx === 0 && (
+                          <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/25 text-emerald-200 font-semibold">
+                            Enter
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-[10px] font-mono text-emerald-200/90 truncate">
+                        →{' '}
+                        {buildFillPreviewSamples(
+                          fillOptionsMenu.sourceText,
+                          fillOptionsMenu.tokens,
+                          mode,
+                          fillOptionsMenu.targetCells.length
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+
+              {/* Numeric Token Series Options (one choice per number segment found in cell!) */}
+              {!fillOptionsMenu.isIsoDate &&
+                fillOptionsMenu.tokens.map((tok, idx) => {
+                  const isDefault = idx === fillOptionsMenu.tokens.length - 1;
+                  const effectiveStep = fillOptionsMenu.step;
+                  const mode: FillMode = {
+                    kind: 'increment_token',
+                    tokenIndex: tok.index,
+                    step: effectiveStep,
+                    keepZeroPad: fillOptionsMenu.keepZeroPad,
+                  };
+                  const preview = buildFillPreviewSamples(
+                    fillOptionsMenu.sourceText,
+                    fillOptionsMenu.tokens,
+                    mode,
+                    fillOptionsMenu.targetCells.length
+                  );
+                  return (
+                    <button
+                      key={`${tok.start}-${tok.end}`}
+                      type="button"
+                      onClick={() =>
+                        applyFillOperation({
+                          targetCells: fillOptionsMenu.targetCells,
+                          rawSourceValue: fillOptionsMenu.rawSourceValue,
+                          sourceText: fillOptionsMenu.sourceText,
+                          tokens: fillOptionsMenu.tokens,
+                          mode,
+                        })
+                      }
+                      className={`w-full text-left px-2.5 py-2 rounded-lg border transition-colors ${
+                        isDefault
+                          ? 'bg-emerald-500/12 hover:bg-emerald-500/25 border-emerald-400/45'
+                          : 'bg-white/[0.04] hover:bg-emerald-500/20 border-white/10 hover:border-emerald-400/45'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="font-mono text-xs text-gray-200 truncate">
+                          <span className="text-gray-400">{tok.prefix}</span>
+                          <span className="px-1 py-0.2 mx-0.5 rounded bg-emerald-500/30 border border-emerald-400/60 text-emerald-100 font-bold">
+                            {tok.raw}
+                          </span>
+                          <span className="text-gray-400">{tok.suffix}</span>
+                        </div>
+                        <span className="text-[10px] font-mono text-emerald-300 flex-shrink-0 flex items-center gap-1">
+                          <span>{effectiveStep >= 0 ? `+${effectiveStep}` : effectiveStep}</span>
+                          {isDefault && (
+                            <span className="text-[9px] px-1.5 py-0.2 rounded bg-emerald-500/25 text-emerald-200 font-sans font-semibold">
+                              Enter
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      <div className="mt-1 text-[10px] font-mono text-emerald-200/90 truncate">
+                        → {preview}
+                      </div>
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {unsavedGuard.modal}
     </div>
   );
 };

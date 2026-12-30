@@ -3,14 +3,20 @@ import db from '../db/database.js';
 
 const router = Router();
 
-// Safely ensure box_config_json column exists on custom_databases
+// Safely ensure box_config_json, folder, and is_pinned columns exist on custom_databases
 try {
   const tableCols = db.prepare('PRAGMA table_info(custom_databases)').all() as Array<{ name?: string }>;
   if (tableCols.length > 0 && !tableCols.some(c => c.name === 'box_config_json')) {
     db.exec("ALTER TABLE custom_databases ADD COLUMN box_config_json TEXT DEFAULT '{}'");
   }
+  if (tableCols.length > 0 && !tableCols.some(c => c.name === 'folder')) {
+    db.exec("ALTER TABLE custom_databases ADD COLUMN folder TEXT DEFAULT ''");
+  }
+  if (tableCols.length > 0 && !tableCols.some(c => c.name === 'is_pinned')) {
+    db.exec('ALTER TABLE custom_databases ADD COLUMN is_pinned INTEGER DEFAULT 0');
+  }
 } catch (err) {
-  console.error('Failed to ensure box_config_json column on custom_databases:', err);
+  console.error('Failed to ensure extra columns on custom_databases:', err);
 }
 
 function parseBoxConfigJson(raw: unknown): Record<string, any> {
@@ -21,6 +27,17 @@ function parseBoxConfigJson(raw: unknown): Record<string, any> {
   } catch {
     return {};
   }
+}
+
+function formatCustomDbRow(d: any) {
+  return {
+    ...d,
+    folder: typeof d.folder === 'string' ? d.folder : '',
+    is_pinned: Boolean(d.is_pinned),
+    columns: JSON.parse(d.columns_json || '[]'),
+    filter_presets: JSON.parse(d.filter_presets_json || '[]'),
+    box_config: parseBoxConfigJson(d.box_config_json),
+  };
 }
 
 // ─── Default Templates ───
@@ -87,6 +104,155 @@ router.get('/templates', (_req, res) => {
   res.json(PRESET_TEMPLATES);
 });
 
+// GET /api/custom-databases/search?q=... - Cross-database search across DB metadata, columns, and cell contents
+router.get('/search', (req, res) => {
+  const userId = req.userId;
+  const rawQ = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 300) : '';
+  if (!rawQ) {
+    return res.json({ query: '', matches: [] });
+  }
+  const qLower = rawQ.toLowerCase();
+
+  try {
+    const dbs = db.prepare(`
+      SELECT id, name, description, category, folder, is_pinned, columns_json
+      FROM custom_databases
+      WHERE user_id = ?
+      ORDER BY is_pinned DESC, updated_at DESC, id ASC
+    `).all(userId) as any[];
+
+    const dbColsMap = new Map<number, Array<{ key: string; name: string; type?: string }>>();
+    const matchMap = new Map<
+      number,
+      {
+        databaseId: number;
+        metaMatched: boolean;
+        matchedColumns: string[];
+        itemMatchCount: number;
+        itemPreviews: Array<{
+          itemId: number;
+          label: string;
+          snippet: string;
+          matchedColName?: string;
+        }>;
+      }
+    >();
+
+    for (const d of dbs) {
+      let cols: Array<{ key: string; name: string; type?: string }> = [];
+      try {
+        cols = JSON.parse(d.columns_json || '[]');
+      } catch {
+        cols = [];
+      }
+      dbColsMap.set(d.id, cols);
+
+      const metaMatched =
+        String(d.name || '').toLowerCase().includes(qLower) ||
+        String(d.folder || '').toLowerCase().includes(qLower) ||
+        String(d.description || '').toLowerCase().includes(qLower) ||
+        String(d.category || '').toLowerCase().includes(qLower);
+
+      const matchedColumns = cols
+        .filter(c => String(c.name || '').toLowerCase().includes(qLower))
+        .map(c => c.name);
+
+      if (metaMatched || matchedColumns.length > 0) {
+        matchMap.set(d.id, {
+          databaseId: d.id,
+          metaMatched,
+          matchedColumns,
+          itemMatchCount: 0,
+          itemPreviews: [],
+        });
+      }
+    }
+
+    const items = db.prepare(`
+      SELECT id, database_id, data_json
+      FROM custom_database_items
+      WHERE user_id = ?
+      ORDER BY row_order ASC, id ASC
+    `).all(userId) as Array<{ id: number; database_id: number; data_json: string }>;
+
+    for (const row of items) {
+      const rawJson = String(row.data_json || '');
+      if (!rawJson.toLowerCase().includes(qLower)) continue;
+
+      let dataObj: Record<string, any> = {};
+      try {
+        dataObj = JSON.parse(rawJson);
+      } catch {
+        continue;
+      }
+
+      const cols = dbColsMap.get(row.database_id) || [];
+      let matchedColName = '';
+      let matchedVal = '';
+      let foundRealValueMatch = false;
+
+      for (const [k, v] of Object.entries(dataObj)) {
+        if (v === null || v === undefined) continue;
+        const strVal = Array.isArray(v) ? v.join(', ') : String(v);
+        if (strVal.toLowerCase().includes(qLower)) {
+          const colDef = cols.find(c => c.key === k);
+          matchedColName = colDef?.name || k;
+          matchedVal = strVal.trim();
+          foundRealValueMatch = true;
+          break;
+        }
+      }
+
+      // Skip false positives that only matched a JSON column key name rather than cell values
+      if (!foundRealValueMatch) continue;
+
+      let entry = matchMap.get(row.database_id);
+      if (!entry) {
+        entry = {
+          databaseId: row.database_id,
+          metaMatched: false,
+          matchedColumns: [],
+          itemMatchCount: 0,
+          itemPreviews: [],
+        };
+        matchMap.set(row.database_id, entry);
+      }
+
+      entry.itemMatchCount += 1;
+      if (entry.itemPreviews.length < 4) {
+        // Pick a primary label for the row
+        let label = '';
+        for (const c of cols) {
+          const v = dataObj[c.key];
+          if (v !== null && v !== undefined && String(v).trim() && c.type !== 'sequence') {
+            label = Array.isArray(v) ? v.join(', ') : String(v).trim();
+            break;
+          }
+        }
+        if (!label) {
+          label = matchedVal.slice(0, 40) || `Row #${row.id}`;
+        }
+        const snippet =
+          matchedVal.length > 72 ? `${matchedVal.slice(0, 72)}…` : matchedVal;
+        entry.itemPreviews.push({
+          itemId: row.id,
+          label: label.length > 40 ? `${label.slice(0, 40)}…` : label,
+          snippet,
+          matchedColName: matchedColName || undefined,
+        });
+      }
+    }
+
+    res.json({
+      query: rawQ,
+      matches: Array.from(matchMap.values()),
+    });
+  } catch (error: any) {
+    console.error('Failed to search custom databases:', error);
+    res.status(500).json({ error: error.message });
+  }
+});
+
 // GET /api/custom-databases - List all databases for current user
 router.get('/', (req, res) => {
   const userId = req.userId;
@@ -96,15 +262,10 @@ router.get('/', (req, res) => {
         (SELECT COUNT(*) FROM custom_database_items cdi WHERE cdi.database_id = cd.id) as item_count
       FROM custom_databases cd
       WHERE cd.user_id = ?
-      ORDER BY cd.created_at ASC
+      ORDER BY cd.is_pinned DESC, cd.created_at ASC
     `).all(userId) as any[];
 
-    const formatted = databases.map(d => ({
-      ...d,
-      columns: JSON.parse(d.columns_json || '[]'),
-      filter_presets: JSON.parse(d.filter_presets_json || '[]'),
-      box_config: parseBoxConfigJson(d.box_config_json),
-    }));
+    const formatted = databases.map(formatCustomDbRow);
 
     res.json(formatted);
   } catch (error: any) {
@@ -129,12 +290,7 @@ router.get('/:id', (req, res) => {
       return res.status(404).json({ error: '指定されたデータベースが見つかりません' });
     }
 
-    res.json({
-      ...d,
-      columns: JSON.parse(d.columns_json || '[]'),
-      filter_presets: JSON.parse(d.filter_presets_json || '[]'),
-      box_config: parseBoxConfigJson(d.box_config_json),
-    });
+    res.json(formatCustomDbRow(d));
   } catch (error: any) {
     console.error('Failed to fetch custom database:', error);
     res.status(500).json({ error: error.message });
@@ -144,7 +300,7 @@ router.get('/:id', (req, res) => {
 // POST /api/custom-databases - Create a new database
 router.post('/', (req, res) => {
   const userId = req.userId;
-  const { name, description = '', category = 'general', columns = [], box_config } = req.body;
+  const { name, description = '', category = 'general', folder = '', is_pinned = false, columns = [], box_config } = req.body;
 
   if (!name || typeof name !== 'string') {
     return res.status(400).json({ error: 'データベース名を入力してください' });
@@ -156,19 +312,25 @@ router.post('/', (req, res) => {
       box_config && typeof box_config === 'object' && !Array.isArray(box_config) ? box_config : {}
     );
     const result = db.prepare(`
-      INSERT INTO custom_databases (user_id, name, description, category, columns_json, box_config_json)
-      VALUES (?, ?, ?, ?, ?, ?)
-    `).run(userId, name.trim(), description.trim(), category, columnsJson, boxConfigJson);
+      INSERT INTO custom_databases (user_id, name, description, category, folder, is_pinned, columns_json, box_config_json)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      userId,
+      name.trim(),
+      String(description || '').trim(),
+      category,
+      String(folder || '').trim(),
+      is_pinned ? 1 : 0,
+      columnsJson,
+      boxConfigJson
+    );
 
     const created = db.prepare(`
       SELECT * FROM custom_databases WHERE id = ?
     `).get(result.lastInsertRowid) as any;
 
     res.status(201).json({
-      ...created,
-      columns: JSON.parse(created.columns_json || '[]'),
-      filter_presets: JSON.parse(created.filter_presets_json || '[]'),
-      box_config: parseBoxConfigJson(created.box_config_json),
+      ...formatCustomDbRow(created),
       item_count: 0
     });
   } catch (error: any) {
@@ -181,7 +343,7 @@ router.post('/', (req, res) => {
 router.put('/:id', (req, res) => {
   const userId = req.userId;
   const { id } = req.params;
-  const { name, description, category, columns, filter_presets, box_config } = req.body;
+  const { name, description, category, folder, is_pinned, columns, filter_presets, box_config } = req.body;
 
   try {
     const existing = db.prepare(`
@@ -197,15 +359,23 @@ router.put('/:id', (req, res) => {
 
     if (name !== undefined) {
       updates.push('name = ?');
-      params.push(name.trim());
+      params.push(String(name).trim());
     }
     if (description !== undefined) {
       updates.push('description = ?');
-      params.push(description.trim());
+      params.push(String(description).trim());
     }
     if (category !== undefined) {
       updates.push('category = ?');
       params.push(category);
+    }
+    if (folder !== undefined) {
+      updates.push('folder = ?');
+      params.push(String(folder || '').trim());
+    }
+    if (is_pinned !== undefined) {
+      updates.push('is_pinned = ?');
+      params.push(is_pinned ? 1 : 0);
     }
     if (columns !== undefined) {
       updates.push('columns_json = ?');
@@ -236,12 +406,7 @@ router.put('/:id', (req, res) => {
       WHERE cd.id = ?
     `).get(id) as any;
 
-    res.json({
-      ...updated,
-      columns: JSON.parse(updated.columns_json || '[]'),
-      filter_presets: JSON.parse(updated.filter_presets_json || '[]'),
-      box_config: parseBoxConfigJson(updated.box_config_json),
-    });
+    res.json(formatCustomDbRow(updated));
   } catch (error: any) {
     console.error('Failed to update custom database:', error);
     res.status(500).json({ error: error.message });
@@ -490,12 +655,7 @@ router.put('/:id/bulk-sync', (req, res) => {
     `).all(id, userId) as any[];
 
     res.json({
-      database: {
-        ...updatedDb,
-        columns: JSON.parse(updatedDb.columns_json || '[]'),
-        filter_presets: JSON.parse(updatedDb.filter_presets_json || '[]'),
-        box_config: parseBoxConfigJson(updatedDb.box_config_json),
-      },
+      database: formatCustomDbRow(updatedDb),
       items: savedRows.map(r => ({
         id: r.id,
         database_id: r.database_id,
